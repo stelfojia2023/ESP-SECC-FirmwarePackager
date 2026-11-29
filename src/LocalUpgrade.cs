@@ -189,7 +189,7 @@ namespace SeccFirmwarePackager
                 case 10: return "设备当前会话状态不允许此操作。";
                 case 11: return "设备无法关联本次任务。";
                 case 12: return "联合包包含当前设备不可执行的目标。";
-                case 13: return "设备未能暂停平台连接。";
+                case 13: return "旧固件未能暂停 OCPP 平台连接（结果码 13）。";
                 default: return "设备返回未知结果码：" + code + "。";
             }
         }

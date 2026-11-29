@@ -40,7 +40,11 @@ namespace SeccFirmwarePackager
         private readonly TableLayoutPanel settingsBody;
         private readonly TableLayoutPanel resultBody;
         private readonly TableLayoutPanel upgradeActions = new TableLayoutPanel();
+        private readonly TableLayoutPanel upgradeStages = CreateLayout(1);
+        private readonly Label[] stageLabels = new Label[6];
         private readonly Label stopHint = FieldLabel("协议未接入");
+        private UpgradeStage completedStages;
+        private bool upgradeInProgress;
         private bool showingTransferProgress;
         private bool remote;
         private bool candidateValid;
@@ -65,6 +69,13 @@ namespace SeccFirmwarePackager
 
         internal bool TransferActive { get { return transferActive; } }
 
+        [Flags]
+        private enum UpgradeStage
+        {
+            None = 0, Package = 1, Admission = 2, Transfer = 4,
+            Validation = 8, Installation = 16, Versions = 32
+        }
+
         private sealed class ObservedTask
         {
             public IPAddress Address;
@@ -76,6 +87,7 @@ namespace SeccFirmwarePackager
             public int CandidateRevision;
             public bool ReceiptUnconfirmed;
             public bool Ended;
+            public UpgradeStage CompletedStages;
             public string VersionResult = "版本待核对";
             public string LastVersionLog;
             public string Endpoint { get { return new IPEndPoint(Address, Port).ToString(); } }
@@ -171,9 +183,11 @@ namespace SeccFirmwarePackager
             settingsCard.Controls.Add(settingsBody); Controls.Add(settingsCard, 0, 1);
 
             SectionCard resultCard = Card("UpgradeResultCard");
-            resultBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty, BackColor = Color.Transparent };
+            resultBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Margin = Padding.Empty, BackColor = Color.Transparent };
             resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
-            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48)); resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
             resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             status.Name = "UpgradeStatus"; status.Dock = DockStyle.Fill; status.TextAlign = ContentAlignment.MiddleLeft;
             status.ForeColor = UiColors.Muted; status.AutoEllipsis = true; status.AccessibleName = "设备升级状态";
@@ -203,20 +217,35 @@ namespace SeccFirmwarePackager
             stopHint.Name = "StopUpgradeHint"; stopHint.TextAlign = ContentAlignment.MiddleCenter;
             upgradeActions.Controls.Add(stopHint, 1, 1);
             resultBody.Controls.Add(upgradeActions, 1, 0);
+            upgradeStages.Name = "UpgradeStages"; upgradeStages.AccessibleName = "本地升级流程";
+            upgradeStages.ColumnCount = stageLabels.Length;
+            string[] stageTitles = { "包校验", "设备受理", "传输固件", "设备校验", "设备安装", "版本核对" };
+            for (int i = 0; i < stageLabels.Length; ++i)
+            {
+                upgradeStages.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / stageLabels.Length));
+                Label step = FieldLabel(stageTitles[i]);
+                step.Name = "UpgradeStage" + (i + 1);
+                step.Tag = stageTitles[i];
+                step.TextAlign = ContentAlignment.MiddleCenter;
+                stageLabels[i] = step;
+                upgradeStages.Controls.Add(step, i, 0);
+            }
+            ShowUpgradeStages(UpgradeStage.None);
+            resultBody.Controls.Add(upgradeStages, 0, 1); resultBody.SetColumnSpan(upgradeStages, 2);
             lastTaskLabel.Name = "UpgradeLastTask"; lastTaskLabel.Dock = DockStyle.Fill;
             lastTaskLabel.ForeColor = UiColors.Muted; lastTaskLabel.AutoEllipsis = true;
             lastTaskLabel.TextAlign = ContentAlignment.MiddleLeft;
-            resultBody.Controls.Add(lastTaskLabel, 0, 1);
+            resultBody.Controls.Add(lastTaskLabel, 0, 2);
             continueButton.Name = "ContinueUpgradeButton"; continueButton.Text = "继续等待";
             continueButton.Size = new Size(180, 40); continueButton.Margin = new Padding(3, 2, 3, 3);
             continueButton.Anchor = AnchorStyles.Right | AnchorStyles.Top;
             Style(continueButton, false); continueButton.Click += ContinueClicked;
-            resultBody.Controls.Add(continueButton, 1, 1);
+            resultBody.Controls.Add(continueButton, 1, 2);
             localActions.Dock = DockStyle.Fill; localActions.Margin = Padding.Empty; localActions.WrapContents = false;
             PrepareMode(readVersions, "ReadFirmwareVersionsButton", "读取固件版本");
             readVersions.Size = new Size(180, 40); readVersions.Click += ReadFirmwareVersionsClicked;
             localActions.Controls.Add(readVersions);
-            resultBody.Controls.Add(localActions, 0, 2); resultBody.SetColumnSpan(localActions, 2);
+            resultBody.Controls.Add(localActions, 0, 3); resultBody.SetColumnSpan(localActions, 2);
             resultCard.Controls.Add(resultBody); Controls.Add(resultCard, 0, 2);
 
             TableLayoutPanel logBody = CreateLayout(2);
@@ -348,6 +377,7 @@ namespace SeccFirmwarePackager
 
         private void UpdateStart()
         {
+            start.Text = upgradeInProgress && !remote ? "升级处理中…" : "开始升级";
             start.Enabled = !remote && candidateValid && !busy;
             readVersions.Enabled = !remote && !busy;
             UpdateResumeLayout();
@@ -361,9 +391,11 @@ namespace SeccFirmwarePackager
             lastTaskLabel.Visible = show;
             continueButton.Visible = show && canResume;
             continueButton.Enabled = show && canResume && !busy;
-            resultBody.RowStyles[1].Height = show ? 48 : 0;
-            resultBody.RowStyles[2].Height = remote ? 0 : 48;
-            RowStyles[2].Height = (show ? 120 : 72) + (remote ? 0 : 64);
+            upgradeStages.Visible = !remote;
+            resultBody.RowStyles[1].Height = remote ? 0 : 30;
+            resultBody.RowStyles[2].Height = show ? 48 : 0;
+            resultBody.RowStyles[3].Height = remote ? 0 : 48;
+            RowStyles[2].Height = (show ? 120 : 72) + (remote ? 0 : 94);
             if (show)
             {
                 lastTaskLabel.Text = (canResume ? "可继续等待：" : "最近任务：") + lastTask.Endpoint +
@@ -432,6 +464,7 @@ namespace SeccFirmwarePackager
         private void Finish(string message, bool error)
         {
             busy = false;
+            upgradeInProgress = false;
             transferActive = false;
             showingTransferProgress = false;
             UpdateTransferProgressVisibility();
@@ -452,6 +485,26 @@ namespace SeccFirmwarePackager
                 SelectPackage(next);
             }
             UpdateStart();
+        }
+
+        private void ShowUpgradeStages(UpgradeStage completed)
+        {
+            completedStages = completed;
+            for (int i = 0; i < stageLabels.Length; ++i)
+            {
+                Label step = stageLabels[i];
+                string title = (string)step.Tag;
+                bool done = (completed & (UpgradeStage)(1 << i)) != 0;
+                step.Text = done ? "✓ " + title : title;
+                step.AccessibleName = title + (done ? "，已完成" : "，未完成");
+                step.ForeColor = done ? UiColors.Success : UiColors.Muted;
+            }
+        }
+
+        private void CompleteStage(UpgradeStage stage, ObservedTask task = null)
+        {
+            ShowUpgradeStages(completedStages | stage);
+            if (task != null) task.CompletedStages = completedStages;
         }
 
         private void SetLocalStatus(string message, bool error)
@@ -638,12 +691,15 @@ namespace SeccFirmwarePackager
                             });
                             return;
                         }
-                        if (state == 3) observed.Ended = true;
+                        bool installationConfirmed = state == 3 && !observed.Ended;
+                        if (installationConfirmed) observed.Ended = true;
                         if (observed.ReceiptUnconfirmed && state >= 1 && state <= 3)
                         {
                             observed.ReceiptUnconfirmed = false;
-                            ReportAccepted();
+                            ReportAccepted(observed);
                         }
+                        if (installationConfirmed)
+                            PostToUi(delegate { CompleteStage(UpgradeStage.Installation, observed); });
                         List<LupVersion> versions = ReadVersions(connection, snapshot.Report,
                             RemainingQueryTimeout(wait, waitMs, queryTimeoutMs));
                         bool matched = true, unsupported = false, mismatch = false;
@@ -687,6 +743,7 @@ namespace SeccFirmwarePackager
                             }
                             if (complete)
                             {
+                                if (observed.Ended) CompleteStage(UpgradeStage.Versions, observed);
                                 lastTask = observed; canResume = unknownMatched;
                                 Finish(unknownMatched ?
                                     "设备任务状态未知，版本核对通过；本次任务结果未确认。" :
@@ -738,10 +795,11 @@ namespace SeccFirmwarePackager
             finally { CloseConnection(connection); }
         }
 
-        private void ReportAccepted()
+        private void ReportAccepted(ObservedTask observed)
         {
             PostToUi(delegate
             {
+                CompleteStage(UpgradeStage.Validation, observed);
                 transferActive = false;
                 showingTransferProgress = false;
                 UpdateTransferProgressVisibility();
@@ -766,6 +824,8 @@ namespace SeccFirmwarePackager
             ObservedTask observed = lastTask;
             int queryTimeout = connectTimeoutMs, waitTimeout = waitTimeoutMs;
             busy = true;
+            upgradeInProgress = true;
+            ShowUpgradeStages(observed.CompletedStages);
             packagePath.Enabled = false; browse.Enabled = false;
             localIp.Enabled = false; localPort.Enabled = false; timeoutSettings.Enabled = false;
             lastObservedStatus = null;
@@ -799,6 +859,8 @@ namespace SeccFirmwarePackager
             int queryTimeout = connectTimeoutMs, blockTimeout = blockTimeoutMs;
             int operationTimeout = operationTimeoutMs, waitTimeout = waitTimeoutMs;
             busy = true;
+            upgradeInProgress = true;
+            ShowUpgradeStages(UpgradeStage.None);
             packagePath.Enabled = false;
             browse.Enabled = false;
             localIp.Enabled = false;
@@ -821,17 +883,20 @@ namespace SeccFirmwarePackager
                     if (IsDisposed || !IsHandleCreated || shuttingDown) return;
                     Invoke(new Action(delegate
                     {
+                        CompleteStage(UpgradeStage.Package);
                         StringBuilder details = new StringBuilder();
                         foreach (FirmwareEntry entry in snapshot.Report.Entries)
                         {
                             details.AppendLine(entry.Type + "  目标：" + entry.Version);
-                            if (entry.Type == FirmwareType.PLC &&
-                                (!entry.Version.StartsWith("maya-", StringComparison.Ordinal) ||
-                                 Encoding.UTF8.GetByteCount(entry.Version) >= 15))
-                                details.AppendLine("当前设备对 PLC 版本格式或查询长度有限制，请确认是否继续。");
+                            if (entry.Type != FirmwareType.PLC) continue;
+                            if (!entry.Version.StartsWith("maya-", StringComparison.Ordinal))
+                                details.AppendLine("PLC 安装要求版本以小写 maya- 开头，请核对。");
+                            if (Encoding.UTF8.GetByteCount(entry.Version) >= 15)
+                                details.AppendLine("旧固件可能无法查询 15 字节及以上的 PLC 版本。");
                         }
                         string message = "目标设备：" + endpoint + "\r\n将发送以下联合包：\r\n" + snapshot.Path + "\r\n" + details +
-                            "\r\n设备已有等待安装的旧包可能被新任务替换，即使新传输失败也可能不再安装。" +
+                            "\r\n若设备已有待安装包，新固件会保留该包并返回“设备忙”。" +
+                            "\r\n旧固件可能用新任务替换待安装旧包，新传输失败后旧包也可能不再安装。" +
                             "\r\n云端下载可能使设备暂时无响应；超时后请稍后人工重试。确定继续？";
                         packageApproved = MessageBox.Show(FindForm(), message, "确认本地升级", MessageBoxButtons.YesNo,
                             MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
@@ -875,8 +940,14 @@ namespace SeccFirmwarePackager
                         try { task = connection.BeginPackage(snapshot.Length, operationTimeout); }
                         catch (LupDeviceException) { throw; }
                         catch (Exception ex) { throw new IOException("开始应答未确认，无法查询本次任务：" + ex.Message, ex); }
+                        ObservedTask observed = new ObservedTask
+                        {
+                            Address = address, Port = port, Snapshot = snapshot, Task = task,
+                            Before = before, CandidateRevision = taskCandidateRevision
+                        };
                         PostToUi(delegate
                         {
+                            CompleteStage(UpgradeStage.Admission, observed);
                             lastTask = null;
                             canResume = false;
                             lastObservedStatus = null;
@@ -885,11 +956,6 @@ namespace SeccFirmwarePackager
                             SetTransferProgress(0);
                             ReportResult("包传输进度：0%", false);
                         });
-                        ObservedTask observed = new ObservedTask
-                        {
-                            Address = address, Port = port, Snapshot = snapshot, Task = task,
-                            Before = before, CandidateRevision = taskCandidateRevision
-                        };
                         int lastProgressBucket = 0;
                         for (int offset = 0; offset < snapshot.Length;)
                         {
@@ -902,6 +968,7 @@ namespace SeccFirmwarePackager
                             PostToUi(delegate
                             {
                                 SetTransferProgress(percent);
+                                if (percent == 100) CompleteStage(UpgradeStage.Transfer, observed);
                                 if (milestone)
                                     ReportResult("包传输进度：" + percent + "%", false);
                             });
@@ -940,12 +1007,12 @@ namespace SeccFirmwarePackager
                                     KeepUnconfirmedEnd(observed, "设备仍在接收，无法确认校验结果");
                                     return;
                                 }
-                                ReportAccepted();
+                                ReportAccepted(observed);
                                 ObserveTask(observed, recovery, recovered, queryTimeout, waitTimeout);
                             }
                             return;
                         }
-                        ReportAccepted();
+                        ReportAccepted(observed);
                         ObserveTask(observed, connection, -1, queryTimeout, waitTimeout);
                     }
                 }
