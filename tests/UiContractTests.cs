@@ -559,6 +559,11 @@ internal static class UiContractTests
         Assert(localStart.Size == mainActionSize && stop.Size == mainActionSize,
             "local start and stop share main button size: " + localStart.Size + " / " + stop.Size + " vs " + mainActionSize);
         Assert(!Find(form, "UpgradeTransferProgress").Visible, "transfer bar is hidden until the device accepts an upgrade");
+        Control stages = Find(form, "UpgradeStages");
+        Assert(stages.Visible && stages.Controls.Count == 6, "local upgrade shows six stages");
+        foreach (Control step in stages.Controls)
+            Assert(step.Visible && stages.ClientRectangle.Contains(step.Bounds) &&
+                TextRenderer.MeasureText(step.Text, step.Font).Width <= step.Width, "upgrade stage fits: " + step.Text);
         Assert(readVersions.Visible && readVersions.Enabled && readVersions.Text == "读取固件版本",
             "local read-only version control is available independently of start");
         Assert(file.ReadOnly && file.AllowDrop && Find(form, "UpgradePackageHint").AllowDrop, "upgrade BIN supports safe drag and selection");
@@ -569,8 +574,8 @@ internal static class UiContractTests
         ((Button)Find(form, "RemoteUpgradeMode")).PerformClick(); Application.DoEvents();
         Assert(Find(form, "RemoteUpgradeSettings").Visible && !Find(form, "LocalUpgradeSettings").Visible, "remote settings replace local settings");
         Assert(Find(form, "UpgradeStatus").Text.Contains("平台") && !Find(form, "StartUpgradeButton").Enabled, "remote API is not faked");
-        Assert(!stop.Visible && !stop.Enabled && !stopHint.Visible && !readVersions.Visible,
-            "local stop and version-read controls do not appear in remote mode");
+        Assert(!stop.Visible && !stop.Enabled && !stopHint.Visible && !readVersions.Visible && !stages.Visible,
+            "local stop, version-read and stage controls do not appear in remote mode");
         TextBox endpoint = (TextBox)Find(form, "RemotePlatformAddress");
         TextBox cpid = (TextBox)Find(form, "RemoteCpid");
         TextBox password = (TextBox)Find(form, "RemotePassword");
@@ -687,8 +692,8 @@ internal static class UiContractTests
             Environment.SetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR", Path.Combine(Path.GetTempPath(), "secc-ui-contract-" + Guid.NewGuid().ToString("N")));
             Application.EnableVisualStyles();
             Assembly app = Assembly.LoadFrom(Path.GetFullPath(args[0]));
-            Assert(app.GetName().Version.ToString() == "0.0.12.0" &&
-                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.12.0",
+            Assert(app.GetName().Version.ToString() == "0.0.13.0" &&
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.13.0",
                 "assembly and file version match release");
             foreach (string sound in new[] { "click", "success", "failure" })
                 using (Stream stream = app.GetManifestResourceStream("Sounds." + sound + ".wav"))
@@ -700,7 +705,7 @@ internal static class UiContractTests
                 Assert(Find(form, "FtpUser").Text == "", "FTP user defaults empty");
                 Assert(Find(form, "FtpPassword").Text == "" &&
                     ((TextBox)Find(form, "FtpPassword")).UseSystemPasswordChar, "empty FTP password is masked");
-                Assert(form.Text.Contains("V0.0.12"), "tool version separated from format");
+                Assert(form.Text.Contains("V0.0.13"), "tool version separated from format");
                 MethodInfo applyAddress = form.GetType().GetMethod("ApplyFtpAddress", BindingFlags.Instance | BindingFlags.NonPublic);
                 Find(form, "FtpUser").Text = "synthetic-first";
                 Find(form, "FtpPassword").Text = "synthetic-only";

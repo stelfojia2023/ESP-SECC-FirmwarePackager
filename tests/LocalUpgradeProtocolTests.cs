@@ -105,6 +105,20 @@ internal static class LocalUpgradeProtocolTests
         if (!busy) throw new Exception("Device busy result was not preserved.");
     }
 
+    private static void TestLegacyStartError()
+    {
+        using (Lup1Connection client = new Lup1Connection(new PartialTransport(Frame(2, 1, 0, 13))))
+        {
+            try { client.BeginPackage(8192, 1000); }
+            catch (LupDeviceException e)
+            {
+                if (e.Code == 13 && e.Message.Contains("旧固件") && e.Message.Contains("暂停 OCPP")) return;
+                throw;
+            }
+        }
+        throw new Exception("Legacy result code 13 was accepted as a successful start.");
+    }
+
     private static List<FirmwareEntry> Targets()
     {
         return new List<FirmwareEntry> {
@@ -188,10 +202,11 @@ internal static class LocalUpgradeProtocolTests
         {
             TestShortWritesAndReads();
             TestInvalidFrames();
+            TestLegacyStartError();
             TestVersionsAndCoalescing();
             TestBadBlockAcknowledgements();
             TestPendingConnectCanBeCanceled();
-            Console.WriteLine("PASS LUP1 short I/O, coalescing, malformed frames, version replies, block acknowledgements and connect cancellation");
+            Console.WriteLine("PASS LUP1 short I/O, coalescing, malformed frames, legacy result 13, version replies, block acknowledgements and connect cancellation");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }

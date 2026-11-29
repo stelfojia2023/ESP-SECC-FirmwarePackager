@@ -69,7 +69,7 @@ internal static class LocalUpgradeUiTests
         helper.IsBackground = true; helper.Start();
     }
 
-    private static Thread InitialConfirmation(Action<IntPtr> beforeClick)
+    private static Thread InitialConfirmation(Action<IntPtr> beforeClick, int buttonId = 6)
     {
         Thread helper = new Thread(delegate()
         {
@@ -81,11 +81,11 @@ internal static class LocalUpgradeUiTests
                 if (dialog != IntPtr.Zero && GetWindowThreadProcessId(dialog, out pid) != 0 &&
                     pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
                 {
-                    IntPtr yes = GetDlgItem(dialog, 6);
-                    if (yes != IntPtr.Zero)
+                    IntPtr button = GetDlgItem(dialog, buttonId);
+                    if (button != IntPtr.Zero)
                     {
                         if (beforeClick != null) beforeClick(dialog);
-                        SendMessage(yes, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+                        SendMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
                         return;
                     }
                 }
@@ -336,6 +336,48 @@ internal static class LocalUpgradeUiTests
         return reply;
     }
 
+    private static void CheckPlcVersionWarnings(MainForm form, string work)
+    {
+        string firmware = Path.Combine(work, "plc-fixture.bin");
+        File.WriteAllBytes(firmware, new byte[] { 1 });
+        foreach (string version in new[] { "maya-2.6.7.10ab", "MAYA-2.6.7.10" })
+        {
+            string candidate = Path.Combine(work, "plc-" + Guid.NewGuid().ToString("N") + ".bin");
+            Packager.Build(new[] { new FirmwareInput { Type = FirmwareType.PLC, Path = firmware,
+                Name = "PLC", Version = version } }, candidate);
+            Drop(Find<TextBox>(form, "UpgradePackagePath"), candidate);
+            string message = null;
+            Thread confirm = InitialConfirmation(delegate(IntPtr dialog) { message = ReadDialogMessage(dialog); }, 7);
+            confirm.Start();
+            Find<Button>(form, "StartUpgradeButton").PerformClick();
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("已取消本地升级"); },
+                "Could not cancel the PLC confirmation.");
+            bool legacyLengthOnly = version.StartsWith("maya-", StringComparison.Ordinal);
+            if (message == null || message.Contains("旧固件可能无法查询 15 字节") != legacyLengthOnly ||
+                message.Contains("PLC 安装要求版本以小写 maya- 开头") == legacyLengthOnly)
+                throw new Exception("PLC confirmation did not distinguish the legacy length limit from the required prefix.");
+        }
+    }
+
+    private static void AssertCompletedStages(MainForm form, int count)
+    {
+        for (int i = 1; i <= 6; ++i)
+        {
+            Label stage = Find<Label>(form, "UpgradeStage" + i);
+            bool completed = i <= count;
+            if (!stage.Visible || stage.Text.StartsWith("✓ ", StringComparison.Ordinal) != completed ||
+                stage.ForeColor != (completed ? UiColors.Success : UiColors.Muted))
+                throw new Exception("Unexpected stage indication for step " + i + " after " + count + " completed steps.");
+        }
+    }
+
+    private static void AssertStartLabel(MainForm form, bool processing)
+    {
+        Button button = Find<Button>(form, "StartUpgradeButton");
+        if (button.Enabled == processing || button.Text != (processing ? "升级处理中…" : "开始升级"))
+            throw new Exception("Start button did not reflect the current upgrade operation.");
+    }
+
     private static void CheckCompleteTransfer(MainForm form, string source, string work)
     {
         string candidate = Path.Combine(work, "frozen-input.bin");
@@ -359,6 +401,7 @@ internal static class LocalUpgradeUiTests
         string confirmationError = null;
         int priorVersionConfirmations = versionConfirmationCount;
         ManualResetEvent showFirstProgress = new ManualResetEvent(false);
+        ManualResetEvent showTransferComplete = new ManualResetEvent(false);
         Thread peer = new Thread(delegate()
         {
             try
@@ -405,6 +448,8 @@ internal static class LocalUpgradeUiTests
                     if (end.Payload.Length != 16) throw new Exception("End request has the wrong task ID length.");
                     for (int i = 0; i < task.Length; i++)
                         if (end.Payload[i] != task[i]) throw new Exception("End task ID differs.");
+                    if (!showTransferComplete.WaitOne(10000))
+                        throw new Exception("The UI did not show completed transfer while waiting for END.");
                     Reply(stream, end, task);
                     received = true;
                     Request waiting = ReadRequest(stream, 5);
@@ -425,8 +470,8 @@ internal static class LocalUpgradeUiTests
         Thread confirm = InitialConfirmation(delegate(IntPtr dialog)
         {
             string message = ReadDialogMessage(dialog);
-            if (!message.Contains("旧包"))
-                confirmationError = "The first confirmation must explain the waiting-package replacement risk.";
+            if (!message.Contains("保留该包并返回“设备忙”") || !message.Contains("旧固件可能用新任务替换"))
+                confirmationError = "The first confirmation must distinguish current package protection from legacy replacement risk.";
             // Replace the selected file after the user sees the snapshot.
             File.WriteAllBytes(candidate, new byte[] { 9, 9, 9 });
             confirmed = true;
@@ -442,6 +487,8 @@ internal static class LocalUpgradeUiTests
             Find<TextBox>(form, "LocalDevicePort").Text = port.ToString();
             confirm.Start();
             Find<Button>(form, "StartUpgradeButton").PerformClick();
+            AssertStartLabel(form, true);
+            AssertCompletedStages(form, 0);
             int firstPercent = 4096 * 100 / expected.Length;
             WaitFor(delegate
             {
@@ -450,7 +497,13 @@ internal static class LocalUpgradeUiTests
                 return progress.Visible && progress.Text == "包传输进度：" + firstPercent + "%" &&
                     bar.Visible && bar.Value == firstPercent;
             }, "In-flight transmission must show the first acknowledged block before the next ACK.");
+            AssertCompletedStages(form, 2);
+            AssertStartLabel(form, true);
             showFirstProgress.Set();
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text == "包传输进度：100%"; },
+                "The last ACK must show 100% before device validation.");
+            AssertCompletedStages(form, 3);
+            showTransferComplete.Set();
             WaitFor(delegate { return Find<RichTextBox>(form, "ResultDetails").Text.Contains("设备已接收并校验"); },
                 "Completed transfer must report device receipt and verification.");
             WaitFor(delegate
@@ -460,13 +513,15 @@ internal static class LocalUpgradeUiTests
             }, "Matching versions must not hide a task that is still waiting for installation.");
             if (!Find<Label>(form, "UpgradeStatus").Text.Contains("不能证明本次重新写入"))
                 throw new Exception("Matching versions while waiting must retain the evidence limitation.");
-            if (Find<Button>(form, "StartUpgradeButton").Enabled)
-                throw new Exception("A second task must remain blocked while the device is waiting.");
+            AssertStartLabel(form, true);
+            AssertCompletedStages(form, 4);
             WaitFor(delegate
             {
                 string state = Find<Label>(form, "UpgradeStatus").Text;
                 return state.Contains("任务已结束") && state.Contains("版本核对通过");
             }, "The finished task and matching versions must be displayed separately.");
+            AssertCompletedStages(form, 6);
+            AssertStartLabel(form, false);
             if (!peer.Join(3000)) throw new Exception("The simulated transfer did not finish.");
             if (versionConfirmationText == null || !versionConfirmationText.Contains("未就绪") ||
                 !versionConfirmationText.Contains("不能证明本次重新写入"))
@@ -475,7 +530,7 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("Transfer failed: " + failure + " " + confirmationError);
             AssertTransferMilestones(log.Text.Substring(logStart));
         }
-        finally { showFirstProgress.Set(); server.Stop(); }
+        finally { showFirstProgress.Set(); showTransferComplete.Set(); server.Stop(); }
     }
 
     private static void AssertTransferMilestones(string log)
@@ -1094,6 +1149,8 @@ internal static class LocalUpgradeUiTests
             Find<Button>(form, "StartUpgradeButton").PerformClick();
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("设备报告本次任务失败"); },
                 "A device-reported failure must stop automatic waiting.");
+            AssertCompletedStages(form, 4);
+            AssertStartLabel(form, false);
             if (!peer.Join(3000)) throw new Exception("The failure simulator did not finish.");
             if (!confirmed || extraQuery || failure != null || log.Text.Substring(before).Contains("版本核对通过"))
                 throw new Exception("An old matching version concealed a device-reported failure: " + failure);
@@ -1662,17 +1719,24 @@ internal static class LocalUpgradeUiTests
             StartTestUpgrade(form, first, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("等待超时"); },
                 "The first task did not time out while waiting.");
+            AssertCompletedStages(form, 4);
+            AssertStartLabel(form, false);
             if (!Find<Button>(form, "ContinueUpgradeButton").Enabled)
                 throw new Exception("The first task must be resumable after timeout.");
             StartTestUpgrade(form, second, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("拔枪"); },
                 "The new task's BEGIN rejection was not reported.");
+            AssertCompletedStages(form, 1);
             Button resume = Find<Button>(form, "ContinueUpgradeButton");
             if (!resume.Visible || !resume.Enabled || !Find<Label>(form, "UpgradeLastTask").Text.Contains("prior-task-A.bin"))
                 throw new Exception("A rejected new task must preserve the prior task's continue entry.");
             resume.PerformClick();
+            AssertCompletedStages(form, 4);
+            AssertStartLabel(form, true);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("任务已结束"); },
                 "The prior task could not be observed after rejecting the new task.");
+            AssertCompletedStages(form, 6);
+            AssertStartLabel(form, false);
             if (!peer.Join(3000) || !resumedPrior || failure != null)
                 throw new Exception("The prior task was not resumed: " + failure);
         }
@@ -1783,6 +1847,8 @@ internal static class LocalUpgradeUiTests
                 if (!status.Text.Contains("任务已结束") || !status.Text.Contains(expectedVersionResult) ||
                     status.Text.Contains("执行安装") || status.Text.Contains("版本核对通过") || !resume.Enabled)
                     throw new Exception("Timeout must preserve the observed ended state and unresolved version check.");
+                AssertCompletedStages(form, 5);
+                AssertStartLabel(form, false);
             }
             if (!disconnect && !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15"))
                 throw new Exception("Timeout must retain the observed mismatching version.");
@@ -1822,6 +1888,7 @@ internal static class LocalUpgradeUiTests
                 }
                 if (args.Length > 1 && args[1] == "review-preflight")
                 {
+                    CheckPlcVersionWarnings(form, work);
                     CheckCompleteTransfer(form, Path.GetFullPath(args[0]), work);
                     form.Close();
                     Console.WriteLine("PASS preflight versions and evidence limitation");
@@ -1886,6 +1953,7 @@ internal static class LocalUpgradeUiTests
                     return 0;
                 }
                 CheckReadAllFirmwareVersionsWithoutPackage(form);
+                CheckPlcVersionWarnings(form, work);
                 TextBox path = Find<TextBox>(form, "UpgradePackagePath");
                 TextBox info = Find<TextBox>(form, "UpgradePackageInfo");
                 Button start = Find<Button>(form, "StartUpgradeButton");
