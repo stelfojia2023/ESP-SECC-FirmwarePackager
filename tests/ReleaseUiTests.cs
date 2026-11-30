@@ -243,7 +243,7 @@ internal static class ReleaseUiTests
             if (owner != processId || !IsWindowVisible(h)) return true;
             StringBuilder title = new StringBuilder(1024);
             GetWindowText(h, title, title.Capacity);
-            if (title.Length == 0 && ContainsText(h, "SECCPKG1")) { found = h; return false; }
+            if (title.Length == 0 && ContainsText(h, "SECCPKG2")) { found = h; return false; }
             return true;
         }, IntPtr.Zero);
         return found;
@@ -541,14 +541,14 @@ internal static class ReleaseUiTests
             Directory.CreateDirectory(work);
             string input = Path.Combine(work, "M4 固件 文件.bin");
             string output = Path.Combine(work, "联合 包 文件.bin");
-            File.WriteAllBytes(input, new byte[] { 0, 1, 2, 3, 255, 9 });
+            File.WriteAllBytes(input, TestSupport.WithM4Header(new byte[] { 0, 1, 2, 3, 255, 9 }));
             process = Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
             WaitUntil(delegate { process.Refresh(); return process.MainWindowHandle != IntPtr.Zero; }, "Release GUI window did not appear.");
             // Let the desktop settle after any preceding GUI test; native
             // swatch clicks fail while another window still owns activation.
             Thread.Sleep(3000);
             process.Refresh();
-            if (!process.MainWindowTitle.Contains("V0.0.13")) throw new Exception("Release window version is incorrect.");
+            if (!process.MainWindowTitle.Contains("V0.0.14")) throw new Exception("Release window version is incorrect.");
             IntPtr root = process.MainWindowHandle;
             uint id = (uint)process.Id;
             string settings = Environment.GetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR");
@@ -572,7 +572,7 @@ internal static class ReleaseUiTests
             Node droppedName = EditInMetadataRow(root, browseM4, 0);
             if (Describe(droppedName.Handle).Text != Path.GetFileNameWithoutExtension(input)) throw new Exception("Native file drag did not populate the default name.");
             string copiedInput = Path.Combine(work, "M4_复制固件_V1.bin");
-            File.WriteAllBytes(copiedInput, new byte[] { 5, 4, 3, 2, 1 });
+            File.WriteAllBytes(copiedInput, TestSupport.WithM4Header(new byte[] { 5, 4, 3, 2, 1 }));
             PasteCopiedFile(root, dropTarget.Handle, copiedInput);
             if (Describe(droppedName.Handle).Text != Path.GetFileNameWithoutExtension(copiedInput))
                 throw new Exception("Native file paste did not populate the default name.");

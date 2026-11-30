@@ -22,7 +22,7 @@ def verify_one(root: Path, expected_file: str) -> None:
     assert sha256(data) == expected["bundle_sha256"]
     assert len(actual_entries) == len(expected["entries"])
     for actual, wanted in zip(actual_entries, expected["entries"]):
-        for key in ("kind", "offset", "size", "name", "version", "md5"):
+        for key in ("kind", "offset", "size", "name", "version", "magic", "md5"):
             assert actual[key] == wanted[key], key
         source = (root / "inputs" / (wanted["type"] + ".bin")).read_bytes()
         assert sha256(source) == wanted["input_sha256"]
@@ -33,13 +33,14 @@ def verify_one(root: Path, expected_file: str) -> None:
 def verify(root: Path) -> None:
     for expected_file in ("expected.json", "expected-five.json"):
         verify_one(root, expected_file)
-    legacy = root.parent / "tests/fixtures/legacy-v1-directory-0x80.bin"
-    try:
-        read_package(legacy)
-    except AssertionError:
-        print("PASS independent parser rejects actual legacy 0x80-directory package")
-    else:
-        raise AssertionError("Legacy package unexpectedly accepted")
+    for legacy in (root / "bundle-m4-esp32-v1.bin",
+                   root.parent / "tests/fixtures/legacy-v1-directory-0x80.bin"):
+        try:
+            read_package(legacy)
+        except AssertionError:
+            print(f"PASS independent parser rejects V1 fixture {legacy.name}")
+        else:
+            raise AssertionError(f"Legacy package unexpectedly accepted: {legacy}")
 
 
 if __name__ == "__main__":

@@ -47,12 +47,12 @@ try {
     if ($selected -contains 'core') {
         $exe = Join-Path $EvidenceDirectory 'CoreTests.exe'
         $coreResults = Join-Path $EvidenceDirectory 'core-results'
-        & $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$exe" $core (Join-Path $root 'tests\CoreTests.cs')
+        & $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$exe" $core (Join-Path $root 'tests\TestSupport.cs') (Join-Path $root 'tests\CoreTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Core test compilation failed.' }
         & $exe $coreResults
         if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
         $formatExe = Join-Path $EvidenceDirectory 'NewFormatContractTests.exe'
-        & $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$formatExe" $core (Join-Path $root 'tests\NewFormatContractTests.cs')
+        & $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$formatExe" $core (Join-Path $root 'tests\TestSupport.cs') (Join-Path $root 'tests\NewFormatContractTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'New format contract compilation failed.' }
         & $formatExe (Join-Path $EvidenceDirectory 'new-format-contract') (Join-Path $root 'tests\fixtures\legacy-v1-directory-0x80.bin')
         if ($LASTEXITCODE -ne 0) { throw 'New format contract tests failed.' }
@@ -63,7 +63,7 @@ try {
         $exe = Join-Path $EvidenceDirectory 'FtpTests.exe'
         & $csc /nologo /codepage:65001 /target:exe /platform:x64 /main:FtpTests "/out:$exe" $core $ftp (Join-Path $root 'tests\FtpTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'FTP test compilation failed.' }
-        & $exe (Join-Path $root 'test-vectors\bundle-m4-esp32-v1.bin') (Join-Path $EvidenceDirectory 'ftp-results') (Join-Path $root 'tests\fixtures\legacy-v1-directory-0x80.bin')
+        & $exe (Join-Path $root 'test-vectors\bundle-m4-esp32-v2.bin') (Join-Path $EvidenceDirectory 'ftp-results') (Join-Path $root 'tests\fixtures\legacy-v1-directory-0x80.bin')
         if ($LASTEXITCODE -ne 0) { throw 'FTP tests failed.' }
     }
     if ($selected -contains 'header') {
@@ -75,7 +75,7 @@ try {
     }
     if ($selected -contains 'ui') {
         $exe = Join-Path $EvidenceDirectory 'UiContractTests.exe'
-        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$exe" (Join-Path $root 'tests\UiContractTests.cs')
+        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$exe" (Join-Path $root 'tests\TestSupport.cs') (Join-Path $root 'tests\UiContractTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'UI contract compilation failed.' }
         & $exe $releaseExe (Join-Path $EvidenceDirectory 'ui-results')
         if ($LASTEXITCODE -ne 0) { throw 'UI contract tests failed.' }
@@ -115,20 +115,20 @@ try {
         $directory = Join-Path $EvidenceDirectory 'ReleaseFtpDirectoryTests.exe'
         $icon = Join-Path $EvidenceDirectory 'IconPreservationTests.exe'
         $localUi = Join-Path $EvidenceDirectory 'LocalUpgradeUiTests.exe'
-        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /main:GuiSmokeTests "/win32icon:$(Join-Path $root 'assets\linchr-mascot.ico')" "/out:$gui" $sources (Join-Path $root 'tests\FtpTests.cs') (Join-Path $root 'tests\GuiSmokeTests.cs')
+        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /main:GuiSmokeTests "/win32icon:$(Join-Path $root 'assets\linchr-mascot.ico')" "/out:$gui" $sources (Join-Path $root 'tests\FtpTests.cs') (Join-Path $root 'tests\TestSupport.cs') (Join-Path $root 'tests\GuiSmokeTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Desktop GUI test compilation failed.' }
-        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$release" $core (Join-Path $root 'tests\ReleaseUiTests.cs')
+        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$release" $core (Join-Path $root 'tests\TestSupport.cs') (Join-Path $root 'tests\ReleaseUiTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Native release test compilation failed.' }
         & $csc /nologo /codepage:65001 /target:exe /platform:x64 /main:ReleaseFtpDirectoryTests "/out:$directory" $core $ftp (Join-Path $root 'tests\FtpTests.cs') (Join-Path $root 'tests\ReleaseFtpDirectoryTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Desktop FTP test compilation failed.' }
         & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Drawing.dll "/out:$icon" (Join-Path $root 'tests\IconPreservationTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Icon comparison compilation failed.' }
-        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /main:LocalUpgradeUiTests "/out:$localUi" $sources (Join-Path $root 'tests\LocalUpgradeUiTests.cs')
+        & $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /main:LocalUpgradeUiTests "/out:$localUi" $sources (Join-Path $root 'tests\TestSupport.cs') (Join-Path $root 'tests\LocalUpgradeUiTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Local upgrade UI test compilation failed.' }
         if ($RunDesktop) {
             & $gui (Join-Path $EvidenceDirectory 'gui-results')
             if ($LASTEXITCODE -ne 0) { throw 'Desktop GUI tests failed.' }
-            & $release $releaseExe (Join-Path $EvidenceDirectory 'release-ui-results') (Join-Path $root 'test-vectors\bundle-m4-esp32-v1.bin')
+            & $release $releaseExe (Join-Path $EvidenceDirectory 'release-ui-results') (Join-Path $root 'test-vectors\bundle-m4-esp32-v2.bin')
             if ($LASTEXITCODE -ne 0) { throw 'Native release UI tests failed.' }
             $standalone = Join-Path $EvidenceDirectory ('standalone-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $standalone | Out-Null
@@ -136,7 +136,7 @@ try {
             Copy-Item -LiteralPath $releaseExe -Destination $standaloneExe
             & $directory $standaloneExe
             if ($LASTEXITCODE -ne 0) { throw 'Desktop FTP tests failed.' }
-            & $localUi (Join-Path $root 'test-vectors\bundle-m4-esp32-v1.bin')
+            & $localUi (Join-Path $root 'test-vectors\bundle-m4-esp32-v2.bin')
             if ($LASTEXITCODE -ne 0) { throw 'Local upgrade UI tests failed.' }
             Write-Host 'PASS native interactive desktop tests'
         }

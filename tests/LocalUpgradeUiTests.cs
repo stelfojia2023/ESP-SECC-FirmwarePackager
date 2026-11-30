@@ -659,8 +659,8 @@ internal static class LocalUpgradeUiTests
     {
         string firmware = Path.Combine(work, "long-version-M4.bin");
         string candidate = Path.Combine(work, "long-version-package.bin");
-        File.WriteAllBytes(firmware, new byte[] { 1, 2, 3 });
-        string version = new string('V', 39);
+        File.WriteAllBytes(firmware, TestSupport.WithM4Header(new byte[] { 1, 2, 3 }));
+        string version = new string('V', 19);
         Packager.Build(new[] { new FirmwareInput { Type = FirmwareType.M4, Path = firmware,
             Name = "M4", Version = version } }, candidate);
         byte[] expected = File.ReadAllBytes(candidate);
@@ -1526,7 +1526,7 @@ internal static class LocalUpgradeUiTests
 
             Find<Button>(form, "PackPageTab").PerformClick(); Application.DoEvents();
             string firmwareB = Path.Combine(work, samePath ? "same-M4_V2.bin" : "M4_V2.bin");
-            File.WriteAllBytes(firmwareB, new byte[] { 7, 8, 9, 10 });
+            File.WriteAllBytes(firmwareB, TestSupport.WithM4Header(new byte[] { 7, 8, 9, 10 }));
             Drop(Find<TextBox>(form, "Path_M4"), firmwareB);
             Find<TextBox>(form, "Name_M4").Text = "M4_V2";
             Find<TextBox>(form, "Version_M4").Text = "V2";

@@ -692,8 +692,8 @@ internal static class UiContractTests
             Environment.SetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR", Path.Combine(Path.GetTempPath(), "secc-ui-contract-" + Guid.NewGuid().ToString("N")));
             Application.EnableVisualStyles();
             Assembly app = Assembly.LoadFrom(Path.GetFullPath(args[0]));
-            Assert(app.GetName().Version.ToString() == "0.0.13.0" &&
-                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.13.0",
+            Assert(app.GetName().Version.ToString() == "0.0.14.0" &&
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.14.0",
                 "assembly and file version match release");
             foreach (string sound in new[] { "click", "success", "failure" })
                 using (Stream stream = app.GetManifestResourceStream("Sounds." + sound + ".wav"))
@@ -705,7 +705,7 @@ internal static class UiContractTests
                 Assert(Find(form, "FtpUser").Text == "", "FTP user defaults empty");
                 Assert(Find(form, "FtpPassword").Text == "" &&
                     ((TextBox)Find(form, "FtpPassword")).UseSystemPasswordChar, "empty FTP password is masked");
-                Assert(form.Text.Contains("V0.0.13"), "tool version separated from format");
+                Assert(form.Text.Contains("V0.0.14"), "tool version separated from format");
                 MethodInfo applyAddress = form.GetType().GetMethod("ApplyFtpAddress", BindingFlags.Instance | BindingFlags.NonPublic);
                 Find(form, "FtpUser").Text = "synthetic-first";
                 Find(form, "FtpPassword").Text = "synthetic-only";
@@ -794,7 +794,7 @@ internal static class UiContractTests
                 string input = Path.Combine(work, "contract-input.bin");
                 string package = Path.Combine(work, "contract-package-" + Guid.NewGuid().ToString("N") + ".bin");
                 string ordinary = Path.Combine(work, "ordinary.txt");
-                File.WriteAllBytes(input, new byte[] { 1, 2, 3, 4 }); File.WriteAllText(ordinary, "synthetic-upload-fixture");
+                File.WriteAllBytes(input, TestSupport.WithM4Header(new byte[] { 1, 2, 3, 4 })); File.WriteAllText(ordinary, "synthetic-upload-fixture");
                 ((TextBox)Find(form, "Path_M4")).Text = input;
                 ((TextBox)Find(form, "Version_M4")).Text = "V000B01D15";
                 ((TextBox)Find(form, "OutputPath")).Text = package;
@@ -861,7 +861,8 @@ internal static class UiContractTests
                 foreach (string type in new[] { "PFC", "LLC", "M4", "PLC", "ESP32" })
                 {
                     string path = Path.Combine(work, type + "_V001B02.bin");
-                    File.WriteAllBytes(path, new byte[17 + selected]);
+                    byte[] image = new byte[17 + selected];
+                    File.WriteAllBytes(path, type == "M4" ? TestSupport.WithM4Header(image) : image);
                     object selectedRow = null;
                     foreach (object row in (System.Collections.IEnumerable)form.GetType().GetField("rows", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form))
                         if (row.GetType().GetField("Type").GetValue(row).ToString() == type) selectedRow = row;

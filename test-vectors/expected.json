@@ -1,11 +1,11 @@
 {
-  "format": "SECCPKG1 V1 (directory 0x28)",
-  "bundle_file": "bundle-m4-esp32-v1.bin",
+  "format": "SECCPKG2 V2 (directory 0x28)",
+  "bundle_file": "bundle-m4-esp32-v2.bin",
   "total_bytes": 20480,
   "total_hex": "0x5000",
-  "whole_md5_field_zeroed": "869b01d9d31d853143b29776e742fa39",
-  "ordinary_final_file_md5": "40d90ccd1e05eb6830cb80997f1dc137",
-  "bundle_sha256": "01e5b7033969b859619ef0c4a1da72bf2878abaf1da6534dc9f25aec0636ca4e",
+  "whole_md5_field_zeroed": "c37e3869635225dd7db7d64ae2b5615c",
+  "ordinary_final_file_md5": "7df728a9959aac613e5f3302a5ea528a",
+  "bundle_sha256": "fb0b5dd453ba3a7ee7c7d909153d55dbd46fe66b29c76f379c7c53f55050c3ef",
   "entries": [
     {
       "kind": 3,
@@ -13,9 +13,10 @@
       "size": 8193,
       "name": "M4 固件 名称.bin",
       "version": "V000B01D15",
-      "md5": "57b3272a8046ef29be3b4e4303746fef",
+      "md5": "2513c3ba9e93555a743250babdb4d4f0",
       "type": "M4",
-      "input_sha256": "b0de4f64d95979cdd012c0ab751a26d5e23999a6c09a53a38b84279d765bd863"
+      "input_sha256": "cae5c9ca4388cbc7ec93663c6d4474895073ff27a133863fa75c97b358747374",
+      "magic": "fixture-M4"
     },
     {
       "kind": 5,
@@ -25,7 +26,8 @@
       "version": "V000B01D15",
       "md5": "2c37b8f8cbb48c2d783474068bfe353c",
       "type": "ESP32",
-      "input_sha256": "b623824f67e3c23fa22c5f281e210f609efd98e558499c9eaaacb95796bfd379"
+      "input_sha256": "b623824f67e3c23fa22c5f281e210f609efd98e558499c9eaaacb95796bfd379",
+      "magic": ""
     }
   ]
 }
