@@ -387,7 +387,8 @@ internal static class LocalUpgradeUiTests
         {
             FirmwareEntry entry = fixture.Entries[i];
             string path = Path.Combine(work, "progress-" + entry.Type + ".bin");
-            File.WriteAllBytes(path, new byte[8 * 4096]); // Make each ACK advance by less than ten points.
+            byte[] image = new byte[8 * 4096]; // Make each ACK advance by less than ten points.
+            File.WriteAllBytes(path, type == FirmwareType.M4 ? TestSupport.WithM4Header(image) : image);
             inputs[i] = new FirmwareInput { Type = entry.Type, Path = path, Name = entry.Name, Version = entry.Version };
         }
         Packager.Build(inputs, candidate);
