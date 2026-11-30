@@ -180,7 +180,7 @@ internal static class ReleaseFtpDirectoryTests
             Directory.CreateDirectory(fixture);
             string input = Path.Combine(fixture, "input.bin"), bundle = Path.Combine(fixture, "bundle.bin");
             File.WriteAllBytes(input, new byte[] { 1, 2, 3, 4 });
-            Packager.Build(new[] { new FirmwareInput { Type = FirmwareType.M4, Path = input, Name = "M4", Version = "V1" } }, bundle);
+            Packager.Build(new[] { new FirmwareInput { Type = FirmwareType.ESP32, Path = input, Name = "ESP32", Version = "V1" } }, bundle);
             using (FtpTests.Server server = new FtpTests.Server("release-user", "synthetic-secret", 226))
             {
                 string value = "ftp://release-user:synthetic-secret@127.0.0.1:" + server.Port + "/upgrade";

@@ -129,14 +129,26 @@ internal static class GuiSmokeTests
         throw new Exception("Clipboard file list did not match the requested files.");
     }
 
+    private static string ReadClipboardUnicodeText()
+    {
+        return ClipboardRetry(delegate
+        {
+            IDataObject data = Clipboard.GetDataObject();
+            return data == null ? null : data.GetData(DataFormats.UnicodeText, false) as string;
+        });
+    }
+
     private static void SetClipboardText(string text)
     {
-        for (int attempt = 0; attempt < 20; attempt++)
+        for (int write = 0; write < 4; write++)
         {
             ClipboardRetry(delegate { Clipboard.SetText(text); });
-            string actual = ClipboardRetry(delegate { return Clipboard.ContainsText() ? Clipboard.GetText() : null; });
-            Thread.Sleep(50);
-            if (actual == text) return;
+            // Give delayed Unicode rendering time to finish before replacing the data again.
+            for (int read = 0; read < 5; read++)
+            {
+                if (ReadClipboardUnicodeText() == text) return;
+                Thread.Sleep(50);
+            }
         }
         throw new Exception("Clipboard text did not match the requested value.");
     }
@@ -180,10 +192,7 @@ internal static class GuiSmokeTests
                     throw new Exception("Pasting PLC .simage must retain its complete maya version");
                 if (path.Text != second)
                 {
-                    string currentText = ClipboardRetry(delegate
-                    {
-                        return Clipboard.ContainsText() ? Clipboard.GetText() : null;
-                    });
+                    string currentText = ReadClipboardUnicodeText();
                     if (currentText != expectedText)
                         throw new Exception("Clipboard changed outside the test while pasting a firmware path");
                     throw new Exception("Pasting a quoted firmware path must populate " + type);
@@ -257,10 +266,7 @@ internal static class GuiSmokeTests
             }
             else if (expectedText != null)
             {
-                string currentText = ClipboardRetry(delegate
-                {
-                    return Clipboard.ContainsText() ? Clipboard.GetText() : null;
-                });
+                string currentText = ReadClipboardUnicodeText();
                 unchanged = currentText == expectedText;
             }
             if (unchanged)
