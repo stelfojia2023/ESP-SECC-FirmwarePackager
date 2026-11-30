@@ -243,7 +243,7 @@ internal static class FtpTests
         using (Server server = new Server("test-user", "fake-password", 226))
         {
             string address = "ftp://127.0.0.1:" + server.Port + "/upgrade";
-            MustFail(delegate { FtpUploader.Upload(legacyPath, address, "test-user", "fake-password"); }, "目录", null);
+            MustFail(delegate { FtpUploader.Upload(legacyPath, address, "test-user", "fake-password"); }, "包标识", null);
             Check(!server.SawWriteCommand && server.Uploaded == null, "Legacy package must be rejected before transfer");
         }
         using (Server server = new Server("correct", "fake-password", 226))
@@ -385,7 +385,7 @@ internal static class FtpTests
     {
         try
         {
-            if (args.Length != 3) throw new Exception("Usage: FtpTests.exe <V1 sample> <fresh directory> <legacy package>");
+            if (args.Length != 3) throw new Exception("Usage: FtpTests.exe <V2 sample> <fresh directory> <legacy package>");
             string work = Path.GetFullPath(args[1]);
             if (Directory.Exists(work)) throw new Exception("Test directory already exists.");
             Directory.CreateDirectory(work);

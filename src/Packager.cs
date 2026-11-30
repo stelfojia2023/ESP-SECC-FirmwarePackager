@@ -26,6 +26,7 @@ namespace SeccFirmwarePackager
         public uint Offset;
         public uint Size;
         public byte[] Md5;
+        public string FirmwareMagic;
         internal string SourcePath;
     }
 
@@ -48,7 +49,16 @@ namespace SeccFirmwarePackager
         public const int PackageMd5Offset = 24;
         public const int MetadataSlotSize = 40;
         public const int MaxMetadataBytes = MetadataSlotSize - 1;
-        private static readonly byte[] Magic = Encoding.ASCII.GetBytes("SECCPKG1");
+        private const ushort FormatVersion = 2;
+        private const int VersionOffset = 0x46;
+        private const int VersionSlotSize = 20;
+        private const int FirmwareMagicOffset = 0x5A;
+        private const int FirmwareMagicSlotSize = 20;
+        private const int M4HeaderSize = 512;
+        private const int M4HeaderMagicOffset = 0x010;
+        private static readonly byte[] Magic = Encoding.ASCII.GetBytes("SECCPKG2");
+        private static readonly byte[] M4HeaderStart = Encoding.ASCII.GetBytes("$-APPLICATION-$");
+        private static readonly byte[] M4HeaderEnd = Encoding.ASCII.GetBytes("$-END-$");
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         public static string Hex(byte[] bytes)
@@ -120,7 +130,7 @@ namespace SeccFirmwarePackager
                 last = input.Type;
                 if (String.IsNullOrWhiteSpace(input.Path)) throw new InvalidDataException(input.Type + " 未选择固件文件。");
                 CheckText(input.Name, MaxMetadataBytes, input.Type + " 固件名称");
-                CheckText(input.Version, MaxMetadataBytes, input.Type + " 固件版本");
+                CheckText(input.Version, VersionSlotSize - 1, input.Type + " 固件版本（" + input.Path + "）");
                 long size;
                 try
                 {
@@ -133,7 +143,7 @@ namespace SeccFirmwarePackager
                         throw new InvalidDataException(input.Type + " 固件文件不可读取：" + e.Message, e);
                     throw;
                 }
-                if (size == 0) throw new InvalidDataException(input.Type + " 固件文件为空。");
+                if (size == 0) throw new InvalidDataException(input.Type + " 固件文件为空：" + input.Path);
                 AddBudgetWarning(report, input.Type, size);
                 if (size > MaxPackageSize || next + size > MaxPackageSize)
                     throw new InvalidDataException("联合包预计大小超过候选暂存区上限 6 MiB。");
@@ -198,6 +208,29 @@ namespace SeccFirmwarePackager
                 if (data[i] != 0) throw new InvalidDataException(label + "必须全为 0x00，偏移 0x" + i.ToString("X") + " 非零。");
         }
 
+        private static string ReadFirmwareMagic(byte[] data, int offset, string label)
+        {
+            int end = Array.IndexOf(data, (byte)0, offset, FirmwareMagicSlotSize);
+            if (end == offset) throw new InvalidDataException(label + "为空。");
+            if (end < 0) throw new InvalidDataException(label + "须在 19 字节内结束并带 NUL。");
+            for (int i = offset; i < end; i++)
+                if (data[i] > 0x7F) throw new InvalidDataException(label + "包含非 ASCII 字节。");
+            return Encoding.ASCII.GetString(data, offset, end - offset);
+        }
+
+        private static string ReadM4HeaderMagic(byte[] data, FirmwareEntry entry)
+        {
+            int offset = (int)entry.Offset;
+            string label = "M4 源文件（" + entry.SourcePath + "）";
+            if (entry.Size < M4HeaderSize)
+                throw new InvalidDataException(label + "不足 512 字节，原生包头被截断。");
+            if (!Equal(Slice(data, offset, M4HeaderStart.Length), M4HeaderStart))
+                throw new InvalidDataException(label + "的原生包头缺少 0x000 起始标记 $-APPLICATION-$。");
+            if (!Equal(Slice(data, offset + 0x060, M4HeaderEnd.Length), M4HeaderEnd))
+                throw new InvalidDataException(label + "的原生包头缺少 0x060 结束标记 $-END-$。");
+            return ReadFirmwareMagic(data, offset + M4HeaderMagicOffset, label + "的固件魔术字");
+        }
+
         private static string ReadText(byte[] data, int offset, int length, int capacity, string label)
         {
             if (length < 1 || length >= capacity) throw new InvalidDataException(label + "长度无效。");
@@ -213,9 +246,9 @@ namespace SeccFirmwarePackager
         {
             if (data == null || data.Length < HeaderSize) throw new InvalidDataException("文件被截断：不足 4 KiB 包头。");
             if (data.Length > MaxPackageSize) throw new InvalidDataException("联合包超过候选 6 MiB 上限。");
-            for (int i = 0; i < Magic.Length; i++) if (data[i] != Magic[i]) throw new InvalidDataException("包标识错误，文件不是本工具的 V1 联合包。");
+            for (int i = 0; i < Magic.Length; i++) if (data[i] != Magic[i]) throw new InvalidDataException("包标识错误，仅支持 V2（SECCPKG2）联合包。");
             ushort version = Get16(data, 8);
-            if (version != 1) throw new InvalidDataException("不支持的包格式版本：" + version);
+            if (version != FormatVersion) throw new InvalidDataException("不支持的包格式版本：" + version);
             if (Get16(data, 10) != HeaderSize) throw new InvalidDataException("包头长度错误。");
             if (Get32(data, 12) != (uint)data.Length) throw new InvalidDataException("声明总长度与实际文件长度不一致，文件可能被截断。");
             if (data.Length % Alignment != 0) throw new InvalidDataException("联合包总长度未按 4 KiB 对齐。");
@@ -243,7 +276,11 @@ namespace SeccFirmwarePackager
                 entry.Size = Get32(data, baseOffset + 8);
                 entry.Md5 = Slice(data, baseOffset + 12, 16);
                 entry.Name = ReadText(data, baseOffset + 0x1E, Get16(data, baseOffset + 2), MetadataSlotSize, entry.Type + " 固件名称");
-                entry.Version = ReadText(data, baseOffset + 0x46, Get16(data, baseOffset + 0x1C), MetadataSlotSize, entry.Type + " 固件版本");
+                entry.Version = ReadText(data, baseOffset + VersionOffset, Get16(data, baseOffset + 0x1C), VersionSlotSize, entry.Type + " 固件版本");
+                int magicOffset = baseOffset + FirmwareMagicOffset;
+                entry.FirmwareMagic = entry.Type == FirmwareType.M4
+                    ? ReadFirmwareMagic(data, magicOffset, "M4 目录魔术字") : "";
+                CheckZero(data, magicOffset + entry.FirmwareMagic.Length, magicOffset + FirmwareMagicSlotSize, "目录魔术字填充");
                 if (entry.Size == 0) throw new InvalidDataException(entry.Type + " 固件大小为零。");
                 if (entry.Offset != next || entry.Offset % Alignment != 0)
                     throw new InvalidDataException(entry.Type + " 固件偏移错误、未对齐、区域重叠或存在额外空隙。");
@@ -354,7 +391,7 @@ namespace SeccFirmwarePackager
             byte[] data = new byte[plan.TotalSize];
             for (int i = HeaderSize; i < data.Length; i++) data[i] = 0xFF;
             Buffer.BlockCopy(Magic, 0, data, 0, Magic.Length);
-            Put16(data, 8, 1);
+            Put16(data, 8, FormatVersion);
             Put16(data, 10, HeaderSize);
             Put32(data, 12, plan.TotalSize);
             Put16(data, 16, (ushort)plan.Entries.Count);
@@ -380,7 +417,12 @@ namespace SeccFirmwarePackager
                 Put16(data, p + 2, (ushort)name.Length);
                 Put16(data, p + 0x1C, (ushort)version.Length);
                 Buffer.BlockCopy(name, 0, data, p + 0x1E, name.Length);
-                Buffer.BlockCopy(version, 0, data, p + 0x46, version.Length);
+                Buffer.BlockCopy(version, 0, data, p + VersionOffset, version.Length);
+                if (entry.Type == FirmwareType.M4)
+                {
+                    byte[] firmwareMagic = Encoding.ASCII.GetBytes(ReadM4HeaderMagic(data, entry));
+                    Buffer.BlockCopy(firmwareMagic, 0, data, p + FirmwareMagicOffset, firmwareMagic.Length);
+                }
             }
             byte[] hash = Hash(data, 0, data.Length);
             Buffer.BlockCopy(hash, 0, data, PackageMd5Offset, 16);

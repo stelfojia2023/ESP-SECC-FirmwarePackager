@@ -35,7 +35,7 @@ internal static class CoreTests
     {
         byte[] data = new byte[length];
         for (int i = 0; i < length; i++) data[i] = (byte)(((i * 37) + type * 53 + (i >> 7)) & 255);
-        return data;
+        return type == 3 ? TestSupport.WithM4Header(data) : data;
     }
 
     private static byte[] Digest(byte[] bytes)
@@ -150,7 +150,7 @@ internal static class CoreTests
     {
         byte[] valid = File.ReadAllBytes(Path.Combine(root, "组合 包", "combo-31.bin"));
         byte[] b = Copy(valid); b[0] ^= 1; Fails(delegate { Packager.VerifyBytes(b); }, "包标识");
-        b = Copy(valid); b[8] = 2; Fails(delegate { Packager.VerifyBytes(b); }, "不支持的包格式版本");
+        b = Copy(valid); b[8] = 1; Fails(delegate { Packager.VerifyBytes(b); }, "不支持的包格式版本");
         b = Copy(valid); b[10] = 0; b[11] = 0; Fails(delegate { Packager.VerifyBytes(b); }, "包头长度");
         b = Copy(valid); b[12] ^= 1; Fails(delegate { Packager.VerifyBytes(b); }, "总长度");
         b = Copy(valid); b[16] = 0; Fails(delegate { Packager.VerifyBytes(b); }, "数量");
@@ -163,7 +163,7 @@ internal static class CoreTests
         b = Copy(valid); b[0x28 + 2] = 0; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "长度");
         b = Copy(valid); b[0x28 + 2] = 40; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "长度");
         b = Copy(valid); b[0x28 + 0x1C] = 0; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "长度");
-        b = Copy(valid); b[0x28 + 0x1C] = 40; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "长度");
+        b = Copy(valid); b[0x28 + 0x1C] = 20; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "长度");
         b = Copy(valid); b[0x28 + 0x1E] = 0xFF; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "UTF-8");
         b = Copy(valid); b[0x28 + 0x1E + b[0x28 + 2]] = 1; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "未使用区域");
         b = Copy(valid); b[0x28 + 0x46 + b[0x28 + 0x1C]] = 1; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "未使用区域");
@@ -194,10 +194,10 @@ internal static class CoreTests
         Assert(Packager.Plan(new[] { validName }).Entries.Count == 1, "exact 39 UTF-8 bytes accepted");
         FirmwareInput emojiName = Input(0); emojiName.Name = new string('固', 12) + "😀";
         Fails(delegate { Packager.Plan(new[] { emojiName }); }, "最多允许 39");
-        FirmwareInput longVersion = Input(0); longVersion.Version = new string('v', 40);
-        Fails(delegate { Packager.Plan(new[] { longVersion }); }, "最多允许 39");
-        FirmwareInput goodVersion = Input(0); goodVersion.Version = new string('v', 39);
-        Assert(Packager.Plan(new[] { goodVersion }).Entries.Count == 1, "exact 39 bytes version accepted");
+        FirmwareInput longVersion = Input(0); longVersion.Version = new string('固', 6) + "vv";
+        Fails(delegate { Packager.Plan(new[] { longVersion }); }, "最多允许 19");
+        FirmwareInput goodVersion = Input(0); goodVersion.Version = new string('固', 6) + "v";
+        Assert(Packager.Plan(new[] { goodVersion }).Entries.Count == 1, "exact 19 bytes version accepted");
         FirmwareInput invalidUnicode = Input(0); invalidUnicode.Name = "\uD800";
         Fails(delegate { Packager.Plan(new[] { invalidUnicode }); }, "有效的 Unicode");
         FirmwareInput duplicate = Input(0);
@@ -209,13 +209,13 @@ internal static class CoreTests
             FirmwareInput item = Input(i); item.Path = boundary;
             File.WriteAllBytes(boundary, new byte[0]);
             Fails(delegate { Packager.Plan(new[] { item }); }, "文件为空");
-            File.WriteAllBytes(boundary, new byte[budgets[i]]);
+            File.WriteAllBytes(boundary, Pattern(budgets[i], i + 1));
             PackageReport exact = Packager.Plan(new[] { item });
             Assert(exact.Entries[0].Size == budgets[i] && exact.Warnings.Count == 0, Types[i] + " exact threshold accepted without warning");
             string generated = Path.Combine(root, "limit-" + Types[i] + ".bin");
             Packager.Build(new[] { item }, generated);
             Assert(Packager.VerifyFile(generated).Entries[0].Size == budgets[i], Types[i] + " boundary build and verify");
-            File.WriteAllBytes(boundary, new byte[budgets[i] + 1]);
+            File.WriteAllBytes(boundary, Pattern(budgets[i] + 1, i + 1));
             if (i < 4)
             {
                 PackageReport warning = Packager.Plan(new[] { item });

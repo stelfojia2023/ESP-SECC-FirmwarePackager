@@ -510,7 +510,7 @@ internal static class GuiSmokeTests
                     {
                         string input = Path.Combine(workDir, "M4 固件 文件.bin");
                         string output = Path.Combine(workDir, "联合 固件 包.bin");
-                        if (!form.Text.Contains("V0.0.13")) throw new Exception("Tool version must be independent from package format V1");
+                        if (!form.Text.Contains("V0.0.14")) throw new Exception("Tool version must be independent from package format V2");
                         if (form.Controls.Find("FtpToggle", true).Length != 0 || form.Controls.Find("FtpDialog", true).Length != 0)
                             throw new Exception("FTP must be inline without toggle or dialog");
                         if (form.Controls.Find("BrandHeader", true).Length != 0) throw new Exception("Redundant brand banner must not be present");
@@ -536,7 +536,7 @@ internal static class GuiSmokeTests
                             if (!control.Visible || control.Bounds.Bottom > control.Parent.ClientSize.Height || control.Height < 18)
                                 throw new Exception("Output control is clipped or not visible: " + name);
                         }
-                        File.WriteAllBytes(input, new byte[] { 1, 2, 3, 4, 5 });
+                        File.WriteAllBytes(input, TestSupport.WithM4Header(new byte[] { 1, 2, 3, 4, 5 }));
                         TestFirmwareFileClipboard(form, workDir);
                         TextBox pathBox = Find<TextBox>(form, "Path_M4");
                         if (!pathBox.AllowDrop || !pathBox.ReadOnly) throw new Exception("Path box must allow drag and prevent unvalidated typing");
@@ -606,7 +606,8 @@ internal static class GuiSmokeTests
                         for (int i = 0; i < types.Length; i++)
                         {
                             string file = Path.Combine(workDir, types[i] + "_test.bin");
-                            File.WriteAllBytes(file, new byte[sizes[i]]);
+                            byte[] image = new byte[sizes[i]];
+                            File.WriteAllBytes(file, types[i] == "M4" ? TestSupport.WithM4Header(image) : image);
                             Find<TextBox>(form, "Path_" + types[i]).Text = file;
                             Find<TextBox>(form, "Version_" + types[i]).Text = "V000B01D15";
                             if (preview.Rows.Count != i + 1) throw new Exception("Preview must grow one row per selected firmware");

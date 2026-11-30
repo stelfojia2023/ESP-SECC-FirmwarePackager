@@ -15,6 +15,7 @@ $header = Join-Path $root 'src\HeaderViewer.cs'
 $names = Join-Path $root 'src\FilenameRules.cs'
 $ui = Join-Path $root 'src\UiControls.cs'
 $coreTest = Join-Path $root 'tests\CoreTests.cs'
+$testSupport = Join-Path $root 'tests\TestSupport.cs'
 $guiTest = Join-Path $root 'tests\GuiSmokeTests.cs'
 $ftpTest = Join-Path $root 'tests\FtpTests.cs'
 $releaseTest = Join-Path $root 'tests\ReleaseUiTests.cs'
@@ -24,9 +25,9 @@ $ftpExe = Join-Path $testRoot 'FtpTests.exe'
 $releaseExe = Join-Path $root 'dist\FirmwarePackager.exe'
 $releaseTestExe = Join-Path $testRoot 'ReleaseUiTests.exe'
 $icon = Join-Path $root 'assets\linchr-mascot.ico'
-$previousSample = Join-Path $root 'test-vectors\bundle-m4-esp32-v1.bin'
+$sample = Join-Path $root 'test-vectors\bundle-m4-esp32-v2.bin'
 if (!(Test-Path -LiteralPath $releaseExe)) { throw 'Build dist\FirmwarePackager.exe before running the tests.' }
-if (!(Test-Path -LiteralPath $previousSample)) { throw 'The previous V1 test vector was not found.' }
+if (!(Test-Path -LiteralPath $sample)) { throw 'The V2 test vector was not found.' }
 $filenameExe = Join-Path $testRoot 'FilenameRulesTests.exe'
 & $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$filenameExe" $core $names (Join-Path $root 'tests\FilenameRulesTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Filename test compilation failed.' }
@@ -37,28 +38,28 @@ $headerExe = Join-Path $testRoot 'HeaderViewerTests.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Header viewer compilation failed.' }
 & $headerExe (Join-Path $testRoot 'header results')
 if ($LASTEXITCODE -ne 0) { throw 'Header viewer tests failed.' }
-& $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$coreExe" $core $coreTest
+& $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$coreExe" $core $testSupport $coreTest
 if ($LASTEXITCODE -ne 0) { throw 'Core test compilation failed.' }
 & $coreExe (Join-Path $testRoot 'core results')
 if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
 $formatExe = Join-Path $testRoot 'NewFormatContractTests.exe'
-& $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$formatExe" $core (Join-Path $root 'tests\NewFormatContractTests.cs')
+& $csc /nologo /codepage:65001 /target:exe /platform:x64 "/out:$formatExe" $core $testSupport (Join-Path $root 'tests\NewFormatContractTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'New format contract compilation failed.' }
 & $formatExe (Join-Path $testRoot 'new format contract') (Join-Path $root 'tests\fixtures\legacy-v1-directory-0x80.bin')
 if ($LASTEXITCODE -ne 0) { throw 'New format contract tests failed.' }
 & $csc /nologo /codepage:65001 /target:exe /platform:x64 /main:FtpTests "/out:$ftpExe" $core $ftp $ftpTest
 if ($LASTEXITCODE -ne 0) { throw 'FTP test compilation failed.' }
-& $ftpExe $previousSample (Join-Path $testRoot 'ftp results') (Join-Path $root 'tests\fixtures\legacy-v1-directory-0x80.bin')
+& $ftpExe $sample (Join-Path $testRoot 'ftp results') (Join-Path $root 'tests\fixtures\legacy-v1-directory-0x80.bin')
 if ($LASTEXITCODE -ne 0) { throw 'FTP tests failed.' }
-& $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /main:GuiSmokeTests "/win32icon:$icon" "/out:$guiExe" $core $ftp $form $upgrade $localUpgrade $upgradeTimeout $ui $names $header $ftpTest $guiTest
+& $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /main:GuiSmokeTests "/win32icon:$icon" "/out:$guiExe" $core $ftp $form $upgrade $localUpgrade $upgradeTimeout $ui $names $header $ftpTest $testSupport $guiTest
 if ($LASTEXITCODE -ne 0) { throw 'GUI test compilation failed.' }
 & $guiExe (Join-Path $testRoot 'gui results')
 if ($LASTEXITCODE -ne 0) { throw 'GUI smoke test failed.' }
 & (Join-Path $root 'tests\run-local-upgrade-protocol.ps1') -EvidenceDirectory (Join-Path $testRoot 'local-upgrade-protocol')
 & (Join-Path $root 'tests\run-local-upgrade-ui.ps1') -EvidenceDirectory (Join-Path $testRoot 'local-upgrade-ui')
-& $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$releaseTestExe" $core $releaseTest
+& $csc /nologo /codepage:65001 /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$releaseTestExe" $core $testSupport $releaseTest
 if ($LASTEXITCODE -ne 0) { throw 'Release GUI test compilation failed.' }
-& $releaseTestExe $releaseExe (Join-Path $testRoot 'release gui results') $previousSample
+& $releaseTestExe $releaseExe (Join-Path $testRoot 'release gui results') $sample
 if ($LASTEXITCODE -ne 0) { throw 'Release GUI test failed.' }
 $releaseFtpTestExe = Join-Path $testRoot 'ReleaseFtpDirectoryTests.exe'
 & $csc /nologo /codepage:65001 /target:exe /platform:x64 /main:ReleaseFtpDirectoryTests "/out:$releaseFtpTestExe" $core $ftp $ftpTest (Join-Path $root 'tests\ReleaseFtpDirectoryTests.cs')

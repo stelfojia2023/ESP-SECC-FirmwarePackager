@@ -30,11 +30,70 @@ internal static class NewFormatContractTests
         return bytes;
     }
 
+    private static void ExpectBuildFailure(FirmwareInput input, string output, string reason)
+    {
+        try { Packager.Build(new[] { input }, output); }
+        catch (InvalidDataException error)
+        {
+            Require(error.Message.Contains(input.Path) && error.Message.Contains(reason), error.Message);
+            Require(!File.Exists(output), "bad source must leave no output");
+            return;
+        }
+        throw new Exception("Expected build failure: " + reason);
+    }
+
+    private static void CheckM4Sources(string root, string samplePath)
+    {
+        string source = Path.Combine(root, "invalid-M4.bin");
+        string output = Path.Combine(root, "rejected-M4.bin");
+        FirmwareInput m4 = new FirmwareInput { Type = FirmwareType.M4, Path = source, Name = "M4", Version = "V2" };
+        byte[] native = TestSupport.WithM4Header(new byte[512]);
+        File.WriteAllBytes(source, new byte[0]);
+        ExpectBuildFailure(m4, output, "文件为空");
+        File.WriteAllBytes(source, new byte[511]);
+        ExpectBuildFailure(m4, output, "512 字节");
+        native[0] ^= 1;
+        File.WriteAllBytes(source, native);
+        ExpectBuildFailure(m4, output, "0x000");
+        native[0] ^= 1;
+        native[0x60] ^= 1;
+        File.WriteAllBytes(source, native);
+        ExpectBuildFailure(m4, output, "0x060");
+        native[0x60] ^= 1;
+        native[0x10] = 0;
+        File.WriteAllBytes(source, native);
+        ExpectBuildFailure(m4, output, "魔术字为空");
+        native[0x10] = 0x80;
+        File.WriteAllBytes(source, native);
+        ExpectBuildFailure(m4, output, "非 ASCII");
+        Encoding.ASCII.GetBytes(new string('m', 20)).CopyTo(native, 0x10);
+        File.WriteAllBytes(source, native);
+        ExpectBuildFailure(m4, output, "19 字节内结束");
+        native[0x23] = 0;
+        File.WriteAllBytes(source, native);
+        string boundaryOutput = Path.Combine(root, "M4-19-byte-magic.bin");
+        Require(Packager.Build(new[] { m4 }, boundaryOutput).Entries[0].FirmwareMagic == new string('m', 19),
+                "19-byte M4 magic must round trip");
+        m4.Version = new string('固', 6) + "vv";
+        ExpectBuildFailure(m4, output, "最多允许 19");
+        Console.WriteLine("PASS malformed source diagnostics and exact magic/version limits");
+
+        if (samplePath == null) return;
+        m4.Path = samplePath;
+        m4.Name = Path.GetFileNameWithoutExtension(samplePath);
+        m4.Version = "V000B00D56";
+        string sampleOutput = Path.Combine(root, "sample-M4-v2.bin");
+        Packager.Build(new[] { m4 }, sampleOutput);
+        FirmwareEntry verified = Packager.VerifyFile(sampleOutput).Entries[0];
+        Require(verified.Version == "V000B00D56" && verified.FirmwareMagic == "83105120328_A00", "sample metadata");
+        Console.WriteLine("PASS M4_V000B00D56T.bin packaged as " + sampleOutput);
+    }
+
     public static int Main(string[] args)
     {
         try
         {
-            if (args.Length != 2) throw new Exception("Pass a fresh writable directory and legacy package");
+            if (args.Length < 2 || args.Length > 3) throw new Exception("Pass a fresh writable directory, legacy package and optional M4 sample");
             string root = Path.GetFullPath(args[0]);
             if (Directory.Exists(root)) throw new Exception("Test directory already exists");
             Directory.CreateDirectory(root);
@@ -50,8 +109,8 @@ internal static class NewFormatContractTests
             PackageReport report = Packager.Build(inputs, output);
             byte[] data = File.ReadAllBytes(output);
             Require(data.Length == 0x3000, "total length with padding");
-            Bytes(data, 0, Encoding.ASCII.GetBytes("SECCPKG1"), "magic");
-            Bytes(data, 8, Hex("01000010003000000200000128000000"), "public fields");
+            Bytes(data, 0, Encoding.ASCII.GetBytes("SECCPKG2"), "magic");
+            Bytes(data, 8, Hex("02000010003000000200000128000000"), "public fields");
             int a = 0x28, b = 0x128;
             Bytes(data, a, Hex("010003000010000003000000"), "first entry fields");
             Bytes(data, a + 0x0C, Hex("bafae3a174ab91fc70db7a6aa50f4f52"), "PFC MD5");
@@ -93,24 +152,25 @@ internal static class NewFormatContractTests
 
             File.WriteAllBytes(pfc, new byte[] { 0x11 });
             FirmwareInput boundary = new FirmwareInput { Type = FirmwareType.PFC, Path = pfc,
-                Name = new string('固', 13), Version = new string('v', 39) };
+                Name = new string('固', 13), Version = new string('固', 6) + "v" };
             string boundaryOutput = Path.Combine(root, "max-text.bin");
             Packager.Build(new[] { boundary }, boundaryOutput);
             byte[] maxText = File.ReadAllBytes(boundaryOutput);
             Bytes(maxText, 0x28 + 2, Hex("2700"), "39-byte name length");
-            Bytes(maxText, 0x28 + 0x1C, Hex("2700"), "39-byte version length");
-            Require(maxText[0x28 + 0x1E + 39] == 0 && maxText[0x28 + 0x46 + 39] == 0,
-                    "39-byte metadata retains terminating NUL");
+            Bytes(maxText, 0x28 + 0x1C, Hex("1300"), "19-byte version length");
+            Require(maxText[0x28 + 0x1E + 39] == 0 && maxText[0x28 + 0x46 + 19] == 0,
+                    "39-byte name and 19-byte version retains terminating NUL");
             PackageReport verified = Packager.VerifyFile(boundaryOutput);
             Require(verified.Entries[0].Name == boundary.Name && verified.Entries[0].Version == boundary.Version,
-                    "39-byte metadata round trip");
-            Console.WriteLine("PASS exact 39-byte UTF-8 metadata and NUL terminators");
+                    "39-byte name and 19-byte version round trip");
+            Console.WriteLine("PASS exact 39-byte name, 19-byte UTF-8 version and NUL terminators");
 
             bool oldRejected = false;
             try { Packager.VerifyFile(args[1]); }
-            catch (InvalidDataException error) { oldRejected = error.Message.Contains("目录"); }
+            catch (InvalidDataException error) { oldRejected = error.Message.Contains("包标识"); }
             Require(oldRejected, "legacy 0x80-directory package must not pass new format verification");
             Console.WriteLine("PASS actual legacy 0x80-directory package is rejected");
+            CheckM4Sources(root, args.Length == 3 ? args[2] : null);
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine("FAIL " + error); return 1; }

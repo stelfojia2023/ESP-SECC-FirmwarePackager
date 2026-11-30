@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent reader for V1 Windows-generated fixtures; uses only Python stdlib."""
+"""Independent reader for V2 Windows-generated fixtures; uses only Python stdlib."""
 from __future__ import annotations
 
 import hashlib
@@ -24,7 +24,7 @@ def read_package(path: Path) -> tuple[bytes, list[dict]]:
     magic, version, head, total, count, entry_size, directory, whole = struct.unpack_from(
         "<8sHHIHHI16s", data
     )
-    assert (magic, version, head, entry_size, directory) == (b"SECCPKG1", 1, 4096, 256, 0x28), path
+    assert (magic, version, head, entry_size, directory) == (b"SECCPKG2", 2, 4096, 256, 0x28), path
     assert total == len(data) and total <= 6 * 1024 * 1024 and total % 4096 == 0, path
     assert 1 <= count <= 5, path
     assert not any(data[0x28 + 256 * count : 4096]), path
@@ -40,13 +40,18 @@ def read_package(path: Path) -> tuple[bytes, list[dict]]:
             "<HHII16sH", data, base
         )
         assert 1 <= kind <= 5 and kind > previous, path
-        assert 0 < name_len <= 39 and 0 < version_len <= 39, path
+        assert 0 < name_len <= 39 and 0 < version_len <= 19, path
         name = data[base + 0x1E : base + 0x1E + name_len].decode("utf-8", "strict")
         version_text = data[base + 0x46 : base + 0x46 + version_len].decode("utf-8", "strict")
         assert name.strip() and version_text.strip(), path
         assert not any(unicodedata.category(c) == "Cc" for c in name + version_text), path
         assert not any(data[base + 0x1E + name_len : base + 0x46]), path
-        assert not any(data[base + 0x46 + version_len : base + 0x6E]), path
+        assert not any(data[base + 0x46 + version_len : base + 0x5A]), path
+        slot = data[base + 0x5A : base + 0x6E]
+        magic, nul, padding = slot.partition(b"\0")
+        assert nul and not any(padding), path
+        assert bool(magic) == (kind == 3), path
+        firmware_magic = magic.decode("ascii", "strict")
         assert not any(data[base + 0x6E : base + 0x100]), path
         assert offset == expected_offset and offset % 4096 == 0 and size > 0, path
         assert kind != 5 or size <= BUDGETS[4], path
@@ -55,7 +60,7 @@ def read_package(path: Path) -> tuple[bytes, list[dict]]:
         expected_offset = (end + 4095) // 4096 * 4096
         assert data[end:expected_offset] == b"\xff" * (expected_offset - end), path
         entries.append({"kind": kind, "offset": offset, "size": size, "name": name,
-                        "version": version_text, "md5": file_md5.hex()})
+                        "version": version_text, "magic": firmware_magic, "md5": file_md5.hex()})
         previous = kind
     assert expected_offset == total, path
     return data, entries
@@ -72,6 +77,7 @@ def check_combinations(root: Path) -> None:
             assert data[entry["offset"] : entry["offset"] + entry["size"]] == source
             assert entry["name"] == f"{KINDS[index]} 固件 名称.bin"
             assert entry["version"] == "V000B01D15"
+            assert entry["magic"] == ("fixture-M4" if index == 2 else "")
     print("PASS independent parser: all 31 combinations, original bytes, headers, offsets, padding and MD5")
 
 
