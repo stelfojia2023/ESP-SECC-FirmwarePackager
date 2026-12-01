@@ -524,6 +524,53 @@ internal static class UiContractTests
         if (failure != null) throw failure;
         Assert(inspected, "header dialog inspected before close");
     }
+    private static void CheckPageSwitch(Form form, string tab, Control outgoing, Control incoming)
+    {
+        int windowResizes = 0;
+        int visibleOutgoingResizes = 0;
+        EventHandler windowResize = delegate { windowResizes++; };
+        EventHandler outgoingResize = delegate { if (outgoing.Visible) visibleOutgoingResizes++; };
+        form.Resize += windowResize;
+        outgoing.Resize += outgoingResize;
+        try
+        {
+            ((Button)Find(form, tab)).PerformClick(); Application.DoEvents();
+            Assert(incoming.Visible && !outgoing.Visible, tab + " displays the selected page");
+            Assert(visibleOutgoingResizes == 0, tab + " does not resize the outgoing page while it is visible");
+            Assert(windowResizes <= 1, tab + " reaches its final window size in one resize");
+        }
+        finally
+        {
+            outgoing.Resize -= outgoingResize;
+            form.Resize -= windowResize;
+        }
+    }
+
+    private static void TestNavigationLayout(Form form)
+    {
+        Control pack = Find(form, "ContentScroll");
+        Control upgrade = Find(form, "UpgradeScroll");
+        CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
+
+        Control host = Find(form, "PageHost");
+        int layouts = 0;
+        LayoutEventHandler layout = delegate { layouts++; };
+        host.Layout += layout;
+        try
+        {
+            ((Button)Find(form, "RemoteUpgradeMode")).PerformClick(); Application.DoEvents();
+            Assert(layouts <= 1 && Find(form, "RemoteUpgradeSettings").Visible, "remote mode settles in one page layout");
+            layouts = 0;
+            ((Button)Find(form, "LocalUpgradeMode")).PerformClick(); Application.DoEvents();
+            Assert(layouts <= 1 && Find(form, "LocalUpgradeSettings").Visible, "local mode settles in one page layout");
+        }
+        finally { host.Layout -= layout; }
+
+        CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+        CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
+        CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+    }
+
     private static void TestUpgradePage(Form form, string work, string package)
     {
         Size packageWindow = form.Size;
@@ -692,8 +739,8 @@ internal static class UiContractTests
             Environment.SetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR", Path.Combine(Path.GetTempPath(), "secc-ui-contract-" + Guid.NewGuid().ToString("N")));
             Application.EnableVisualStyles();
             Assembly app = Assembly.LoadFrom(Path.GetFullPath(args[0]));
-            Assert(app.GetName().Version.ToString() == "0.0.14.0" &&
-                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.14.0",
+            Assert(app.GetName().Version.ToString() == "0.0.15.0" &&
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.15.0",
                 "assembly and file version match release");
             foreach (string sound in new[] { "click", "success", "failure" })
                 using (Stream stream = app.GetManifestResourceStream("Sounds." + sound + ".wav"))
@@ -701,11 +748,12 @@ internal static class UiContractTests
             using (Form form = (Form)Activator.CreateInstance(app.GetType("SeccFirmwarePackager.MainForm"), true))
             {
                 form.Show(); Application.DoEvents();
+                TestNavigationLayout(form);
                 Assert(Find(form, "FtpAddress").Text == "", "FTP address defaults empty");
                 Assert(Find(form, "FtpUser").Text == "", "FTP user defaults empty");
                 Assert(Find(form, "FtpPassword").Text == "" &&
                     ((TextBox)Find(form, "FtpPassword")).UseSystemPasswordChar, "empty FTP password is masked");
-                Assert(form.Text.Contains("V0.0.14"), "tool version separated from format");
+                Assert(form.Text.Contains("V0.0.15"), "tool version separated from format");
                 MethodInfo applyAddress = form.GetType().GetMethod("ApplyFtpAddress", BindingFlags.Instance | BindingFlags.NonPublic);
                 Find(form, "FtpUser").Text = "synthetic-first";
                 Find(form, "FtpPassword").Text = "synthetic-only";

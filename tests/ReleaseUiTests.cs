@@ -548,7 +548,7 @@ internal static class ReleaseUiTests
             // swatch clicks fail while another window still owns activation.
             Thread.Sleep(3000);
             process.Refresh();
-            if (!process.MainWindowTitle.Contains("V0.0.14")) throw new Exception("Release window version is incorrect.");
+            if (!process.MainWindowTitle.Contains("V0.0.15")) throw new Exception("Release window version is incorrect.");
             IntPtr root = process.MainWindowHandle;
             uint id = (uint)process.Id;
             string settings = Environment.GetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR");

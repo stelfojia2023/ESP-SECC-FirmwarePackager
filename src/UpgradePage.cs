@@ -170,8 +170,8 @@ namespace SeccFirmwarePackager
                 Padding = Padding.Empty, WrapContents = false, BackColor = Color.Transparent };
             PrepareMode(localMode, "LocalUpgradeMode", "本地升级");
             PrepareMode(remoteMode, "RemoteUpgradeMode", "远程升级");
-            localMode.Click += delegate { SetMode(false); };
-            remoteMode.Click += delegate { SetMode(true); };
+            localMode.Click += delegate { if (remote) SetMode(false); };
+            remoteMode.Click += delegate { if (!remote) SetMode(true); };
             modes.Controls.Add(localMode); modes.Controls.Add(remoteMode); settingsBody.Controls.Add(modes, 0, 0);
             localSettings.Name = "LocalUpgradeSettings"; localSettings.Dock = DockStyle.Fill; localSettings.BackColor = Color.Transparent;
             remoteSettings.Name = "RemoteUpgradeSettings"; remoteSettings.Dock = DockStyle.Fill; remoteSettings.BackColor = Color.Transparent;
@@ -353,26 +353,39 @@ namespace SeccFirmwarePackager
 
         private void SetMode(bool remote)
         {
-            this.remote = remote;
-            localSettings.Visible = !remote; remoteSettings.Visible = remote;
-            localActions.Visible = !remote;
-            stopUpgrade.Visible = !remote;
-            stopHint.Visible = !remote;
-            resultBody.ColumnStyles[1].Width = remote ? 186 : 372;
-            resultBody.RowStyles[0].Height = remote ? 48 : 64;
-            upgradeActions.ColumnStyles[1].Width = remote ? 0 : 186;
-            UpdateTransferProgressVisibility();
-            logCard.Visible = !remote;
-            RowStyles[3].Height = remote ? 0 : 142;
-            localMode.BackColor = remote ? UiColors.ButtonSecondary : UiColors.ButtonPrimary;
-            remoteMode.BackColor = remote ? UiColors.ButtonPrimary : UiColors.ButtonSecondary;
-            settingsBody.RowStyles[1].Height = remote ? 96 : 32;
-            RowStyles[1].Height = remote ? 160 : 96;
-            status.Text = remote ? "运营平台升级接口尚未接入。" : localStatusText;
-            status.ForeColor = !remote && localStatusError ? UiColors.Error : UiColors.Muted;
-            tooltips.SetToolTip(status, status.Text);
-            UpdateStart();
-            PerformLayout();
+            SuspendLayout();
+            settingsBody.SuspendLayout();
+            resultBody.SuspendLayout();
+            upgradeActions.SuspendLayout();
+            try
+            {
+                this.remote = remote;
+                localSettings.Visible = !remote; remoteSettings.Visible = remote;
+                localActions.Visible = !remote;
+                stopUpgrade.Visible = !remote;
+                stopHint.Visible = !remote;
+                resultBody.ColumnStyles[1].Width = remote ? 186 : 372;
+                resultBody.RowStyles[0].Height = remote ? 48 : 64;
+                upgradeActions.ColumnStyles[1].Width = remote ? 0 : 186;
+                UpdateTransferProgressVisibility();
+                logCard.Visible = !remote;
+                RowStyles[3].Height = remote ? 0 : 142;
+                localMode.BackColor = remote ? UiColors.ButtonSecondary : UiColors.ButtonPrimary;
+                remoteMode.BackColor = remote ? UiColors.ButtonPrimary : UiColors.ButtonSecondary;
+                settingsBody.RowStyles[1].Height = remote ? 96 : 32;
+                RowStyles[1].Height = remote ? 160 : 96;
+                status.Text = remote ? "运营平台升级接口尚未接入。" : localStatusText;
+                status.ForeColor = !remote && localStatusError ? UiColors.Error : UiColors.Muted;
+                tooltips.SetToolTip(status, status.Text);
+                UpdateStart();
+            }
+            finally
+            {
+                upgradeActions.ResumeLayout();
+                resultBody.ResumeLayout();
+                settingsBody.ResumeLayout();
+                ResumeLayout();
+            }
         }
 
         private void UpdateStart()
