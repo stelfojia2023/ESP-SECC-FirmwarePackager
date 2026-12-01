@@ -365,6 +365,22 @@ namespace SeccFirmwarePackager
 
     public sealed class MainForm : Form
     {
+        private sealed class PageHostPanel : Panel
+        {
+            private const int WS_EX_COMPOSITED = 0x02000000;
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    // Buffer the page and its native child controls together.
+                    CreateParams parameters = base.CreateParams;
+                    parameters.ExStyle |= WS_EX_COMPOSITED;
+                    return parameters;
+                }
+            }
+        }
+
         private sealed class Row
         {
             public FirmwareType Type;
@@ -429,7 +445,7 @@ namespace SeccFirmwarePackager
             {
                 AppendResult(message, error ? UiColors.Error : UiColors.Ink);
             };
-            Text = "打包工具 · V0.0.14"; Name = "MainForm";
+            Text = "打包工具 · V0.0.15"; Name = "MainForm";
             MinimumSize = new Size(1100, 720);
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Max(1100, Math.Min(1320, work.Width - 24)), Math.Max(720, Math.Min(792, work.Height - 24)));
@@ -463,7 +479,7 @@ namespace SeccFirmwarePackager
             SetupAppearanceSwatches();
             top.Controls.Add(navigation, 0, 0); top.Controls.Add(appearanceSwatches, 1, 0);
             root.Controls.Add(top, 0, 0);
-            Panel pageHost = new Panel { Name = "PageHost", Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = UiColors.Canvas };
+            Panel pageHost = new PageHostPanel { Name = "PageHost", Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = UiColors.Canvas };
             packageScroll.Name = "ContentScroll"; packageScroll.Dock = DockStyle.Fill; packageScroll.AutoScroll = true;
             upgradeScroll.Name = "UpgradeScroll"; upgradeScroll.Dock = DockStyle.Fill; upgradeScroll.AutoScroll = true;
             upgradeScroll.Controls.Add(upgradePage); pageHost.Controls.Add(upgradeScroll); pageHost.Controls.Add(packageScroll);
@@ -662,24 +678,40 @@ namespace SeccFirmwarePackager
 
         private void ShowUpgradePage(bool show)
         {
-            if (pageInitialized && showingUpgradePage != show)
+            if (pageInitialized && showingUpgradePage == show) return;
+
+            Control pageHost = packageScroll.Parent;
+            pageHost.SuspendLayout();
+            try
             {
-                Size current = WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size;
-                if (show) packagePageSize = current; else upgradePageSize = current;
-                MinimumSize = show ? new Size(920, 460) : new Size(1100, 720);
-                if (WindowState == FormWindowState.Normal)
+                if (pageInitialized)
                 {
-                    if (show)
-                        Size = upgradePageSize.IsEmpty ? new Size(Math.Min(current.Width, 1000), Math.Min(current.Height, 560)) : upgradePageSize;
-                    else if (!packagePageSize.IsEmpty) Size = packagePageSize;
+                    Control outgoing = show ? packageScroll : upgradeScroll;
+                    Control incoming = show ? upgradeScroll : packageScroll;
+                    outgoing.Hide();
+                    Size current = WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size;
+                    if (show) packagePageSize = current; else upgradePageSize = current;
+                    Size minimum = show ? new Size(920, 460) : new Size(1100, 720);
+                    if (show) MinimumSize = minimum;
+                    if (WindowState == FormWindowState.Normal)
+                    {
+                        Size target = show ? upgradePageSize : packagePageSize;
+                        if (target.IsEmpty)
+                            target = new Size(Math.Min(current.Width, 1000), Math.Min(current.Height, 560));
+                        Size = new Size(Math.Max(target.Width, minimum.Width), Math.Max(target.Height, minimum.Height));
+                    }
+                    // Increase the minimum after restoring the larger window to avoid an intermediate resize.
+                    if (!show) MinimumSize = minimum;
+                    incoming.Bounds = pageHost.ClientRectangle;
                 }
+                pageInitialized = true; showingUpgradePage = show;
+                packageScroll.Visible = !show; upgradeScroll.Visible = show;
+                packageTab.BackColor = show ? UiColors.ButtonSecondary : UiColors.ButtonPrimary;
+                upgradeTab.BackColor = show ? UiColors.ButtonPrimary : UiColors.ButtonSecondary;
+                packageTab.Font = show ? pageTabFont : pageTabSelectedFont;
+                upgradeTab.Font = show ? pageTabSelectedFont : pageTabFont;
             }
-            pageInitialized = true; showingUpgradePage = show;
-            packageScroll.Visible = !show; upgradeScroll.Visible = show;
-            packageTab.BackColor = show ? UiColors.ButtonSecondary : UiColors.ButtonPrimary;
-            upgradeTab.BackColor = show ? UiColors.ButtonPrimary : UiColors.ButtonSecondary;
-            packageTab.Font = show ? pageTabFont : pageTabSelectedFont;
-            upgradeTab.Font = show ? pageTabSelectedFont : pageTabFont;
+            finally { pageHost.ResumeLayout(); }
         }
 
         private Button MainButton(string name, string text, bool primary)
