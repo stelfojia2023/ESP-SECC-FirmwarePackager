@@ -89,6 +89,55 @@ internal static class NewFormatContractTests
         Console.WriteLine("PASS M4_V000B00D56T.bin packaged as " + sampleOutput);
     }
 
+    private static void CheckSecureChipPackage(string root)
+    {
+        FirmwareType secureType = (FirmwareType)6;
+        FirmwareInput[] inputs = new FirmwareInput[6];
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            FirmwareType type = (FirmwareType)(i + 1);
+            string source = Path.Combine(root, "secure-chip-source-" + type + ".bin");
+            byte[] image = { (byte)(i + 1), 0xbb, 0xcc };
+            File.WriteAllBytes(source, type == FirmwareType.M4 ? TestSupport.WithM4Header(image) : image);
+            inputs[i] = new FirmwareInput { Type = type, Path = source, Name = "Firmware" + (i + 1), Version = "V2" };
+        }
+
+        string single = Path.Combine(root, "secure-single.bin");
+        Packager.Build(new[] { inputs[5] }, single);
+        string combined = Path.Combine(root, "secure-ac-combined.bin");
+        Packager.Build(new[] { inputs[5], inputs[4], inputs[2], inputs[3] }, combined);
+        string all = Path.Combine(root, "secure-all-six.bin");
+        Packager.Build(new[] { inputs[5], inputs[4], inputs[2], inputs[1], inputs[3], inputs[0] }, all);
+
+        foreach (string path in new[] { single, combined, all })
+        {
+            byte[] data = File.ReadAllBytes(path);
+            PackageReport verified = Packager.VerifyFile(path);
+            byte[] types = path == single ? new byte[] { 6 } : path == combined ?
+                new byte[] { 3, 4, 5, 6 } : new byte[] { 1, 2, 3, 4, 5, 6 };
+            Bytes(data, 0, Encoding.ASCII.GetBytes("SECCPKG2"), "Secure Chip V2 magic");
+            Bytes(data, 8, new byte[] { 2, 0 }, "Secure Chip format version");
+            Bytes(data, 16, new byte[] { (byte)types.Length, 0 }, "Secure Chip count");
+            for (int i = 0; i < types.Length; i++)
+            {
+                int entry = 0x28 + i * 256;
+                Bytes(data, entry, new byte[] { types[i], 0 }, "Secure Chip package sorted directory");
+                Require(verified.Entries[i].Type == (FirmwareType)types[i], "verified type and directory order");
+                if (types[i] == 3)
+                    Bytes(data, entry + 0x5a, Encoding.ASCII.GetBytes("fixture-M4"), "M4 magic retained");
+                else
+                    Zero(data, entry + 0x5a, entry + 0x6e, "non-M4 magic");
+            }
+            FirmwareEntry secure = verified.Entries[types.Length - 1];
+            Require(secure.Type == secureType && secure.Version == "V2", "Secure Chip verified metadata");
+            Bytes(data, (int)secure.Offset, new byte[] { 6, 0xbb, 0xcc }, "Secure Chip payload");
+            using (MD5 md5 = MD5.Create())
+                Bytes(data, 0x28 + (types.Length - 1) * 256 + 0x0c,
+                      md5.ComputeHash(new byte[] { 6, 0xbb, 0xcc }), "Secure Chip MD5");
+        }
+        Console.WriteLine("PASS Secure Chip single/AC/all-six V2 packages with ordered directory, M4 magic and image MD5");
+    }
+
     public static int Main(string[] args)
     {
         try
@@ -97,6 +146,7 @@ internal static class NewFormatContractTests
             string root = Path.GetFullPath(args[0]);
             if (Directory.Exists(root)) throw new Exception("Test directory already exists");
             Directory.CreateDirectory(root);
+            CheckSecureChipPackage(root);
             string pfc = Path.Combine(root, "pfc.bin");
             string esp = Path.Combine(root, "esp.bin");
             File.WriteAllBytes(pfc, new byte[] { 0x11, 0x22, 0x33 });

@@ -6,8 +6,8 @@ using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.0.15.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.0.15.0")]
+[assembly: System.Reflection.AssemblyVersion("0.0.16.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.0.16.0")]
 
 namespace SeccFirmwarePackager
 {

@@ -296,6 +296,7 @@ internal static class UiContractTests
         int k = 0;
         foreach (object row in allRows)
         {
+            if (row.GetType().GetField("Type").GetValue(row).ToString() == "SecureChip") continue;
             string bound = Path.Combine(limitsFolder, kinds[k] + "_V1.bin");
             File.WriteAllBytes(bound, new byte[limits[k]]);
             setFile.Invoke(form, new object[] { row, bound });
@@ -349,6 +350,30 @@ internal static class UiContractTests
         Assert(((DataGridView)Find(form, "PreviewGrid")).Rows.Count == 0, "clear all removes preview rows");
         Assert(File.Exists(pfc) && File.Exists(manual) && File.Exists(noVersion), "clear all does not delete files");
     }
+    private static void TestSecureChipFirmwareWorkflow(Form form, string work)
+    {
+        Control m4 = Find(form, "FirmwareCard_M4");
+        Control secure = Find(form, "FirmwareCard_SecureChip");
+        Control plc = Find(form, "FirmwareCard_PLC");
+        Assert(secure != null && m4.Top < secure.Top && secure.Top < plc.Top,
+            "Secure Chip card is between M4 and PLC");
+        string folder = Path.Combine(work, "secure-fixtures"); Directory.CreateDirectory(folder);
+        string input = Path.Combine(folder, "secure_board_v12.3_debug.BIN");
+        File.WriteAllBytes(input, new byte[] { 6, 0xbb, 0xcc });
+        Find(form, "FolderPath").Text = folder;
+        ((Button)Find(form, "AutoLoadButton")).PerformClick();
+        Assert(Find(form, "Path_SecureChip").Text == input &&
+               Find(form, "Name_SecureChip").Text == "secure_board_v12.3_debug" &&
+               Find(form, "Version_SecureChip").Text == "v12", "Secure Chip one-click load and M4 filename version rule");
+        string output = Path.Combine(work, "secure-ui-package.bin");
+        Find(form, "OutputPath").Text = output;
+        ((Button)Find(form, "BuildButton")).PerformClick();
+        byte[] package = File.ReadAllBytes(output);
+        Assert(BitConverter.ToUInt16(package, 0x10) == 1 && BitConverter.ToUInt16(package, 0x28) == 6,
+            "Secure Chip row generates a Type 6 V2 package");
+        ((Button)Find(form, "ClearAllButton")).PerformClick();
+    }
+
     private static void TestPlcFirmwareWorkflow(Form form, string work)
     {
         Type t = form.GetType();
@@ -715,7 +740,7 @@ internal static class UiContractTests
             ((Button)Find(form, "PackPageTab")).PerformClick(); Application.DoEvents();
             Assert(log.Text == initial, "switching pages does not clear history");
             ((Button)Find(form, "ClearAllButton")).PerformClick(); Application.DoEvents();
-            Assert(log.Text.StartsWith(initial, StringComparison.Ordinal) && log.Text.Contains("已清空五类固件选择"),
+            Assert(log.Text.StartsWith(initial, StringComparison.Ordinal) && log.Text.Contains("已清空固件选择"),
                 "clearing inputs appends a result instead of clearing history");
             for (int i = 0; i < 500; i++)
                 append.Invoke(form, new object[] { "history-" + i + "-" + new string('x', 70), normal });
@@ -739,8 +764,8 @@ internal static class UiContractTests
             Environment.SetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR", Path.Combine(Path.GetTempPath(), "secc-ui-contract-" + Guid.NewGuid().ToString("N")));
             Application.EnableVisualStyles();
             Assembly app = Assembly.LoadFrom(Path.GetFullPath(args[0]));
-            Assert(app.GetName().Version.ToString() == "0.0.15.0" &&
-                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.15.0",
+            Assert(app.GetName().Version.ToString() == "0.0.16.0" &&
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.16.0",
                 "assembly and file version match release");
             foreach (string sound in new[] { "click", "success", "failure" })
                 using (Stream stream = app.GetManifestResourceStream("Sounds." + sound + ".wav"))
@@ -753,7 +778,7 @@ internal static class UiContractTests
                 Assert(Find(form, "FtpUser").Text == "", "FTP user defaults empty");
                 Assert(Find(form, "FtpPassword").Text == "" &&
                     ((TextBox)Find(form, "FtpPassword")).UseSystemPasswordChar, "empty FTP password is masked");
-                Assert(form.Text.Contains("V0.0.15"), "tool version separated from format");
+                Assert(form.Text.Contains("V0.0.16"), "tool version separated from format");
                 MethodInfo applyAddress = form.GetType().GetMethod("ApplyFtpAddress", BindingFlags.Instance | BindingFlags.NonPublic);
                 Find(form, "FtpUser").Text = "synthetic-first";
                 Find(form, "FtpPassword").Text = "synthetic-only";
@@ -964,6 +989,7 @@ internal static class UiContractTests
                 }
                 TestHelpDialog(form, work);
                 TestFilenameWorkflow(form, work);
+                TestSecureChipFirmwareWorkflow(form, work);
                 TestPlcFirmwareWorkflow(form, work);
                 form.Close();
             }

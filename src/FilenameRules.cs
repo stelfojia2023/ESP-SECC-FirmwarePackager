@@ -16,6 +16,11 @@ namespace SeccFirmwarePackager
             type = (FirmwareType)0;
             if (String.IsNullOrEmpty(path)) return false;
             string file = BaseFileName(path);
+            if (file.StartsWith("secure_", StringComparison.OrdinalIgnoreCase))
+            {
+                type = FirmwareType.SecureChip;
+                return true;
+            }
             foreach (FirmwareType candidate in new[] { FirmwareType.PFC, FirmwareType.LLC, FirmwareType.M4, FirmwareType.PLC, FirmwareType.ESP32 })
                 if (file.StartsWith(candidate.ToString(), StringComparison.OrdinalIgnoreCase)) { type = candidate; return true; }
             return false;

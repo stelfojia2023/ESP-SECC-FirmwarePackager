@@ -35,6 +35,11 @@ internal static class FilenameRulesTests
             foreach (string other in new[] { "PFC", "LLC", "M4", "ESP32" }) Rejected(other + "_maya-2.6.7.10.simage");
             Parsed("PFC_release_V000B01D15.bin", FirmwareType.PFC, "PFC_release_V000B01D15", "V000B01D15");
             Parsed(@"C:\firmware\llc_hw_v12_debug.BIN", FirmwareType.LLC, "llc_hw_v12_debug", "v12");
+            Parsed("secure_board_V2.5.bin", (FirmwareType)6, "secure_board_V2.5", "V2");
+            Parsed(@"C:\firmware\SeCuRe_board_v12_debug.BIN", (FirmwareType)6, "SeCuRe_board_v12_debug", "v12");
+            Rejected("secureboard_V2.bin");
+            Rejected("xsecure_board_V2.bin");
+            Rejected("secure_board_V2.simage");
             Parsed("/tmp/build/M4_V1.2.3.bin", FirmwareType.M4, "M4_V1.2.3", "V1");
             Parsed("PLC_release_vABC_test.extra.bIn", FirmwareType.PLC, "PLC_release_vABC_test.extra", "vABC");
             Parsed("esp32__board__V2026_extra.bin", FirmwareType.ESP32, "esp32__board__V2026_extra", "V2026");

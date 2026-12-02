@@ -109,13 +109,15 @@ namespace SeccFirmwarePackager
             cancellation.ThrowIfCancellationRequested();
         }
 
-        public Lup1Connection(IPAddress address, int port, int connectTimeoutMs, CancellationToken cancellation)
+        public Lup1Connection(IPAddress address, int port, int connectTimeoutMs, CancellationToken cancellation,
+            Func<Socket, IPEndPoint, IAsyncResult> connect = null)
         {
             cancellation.ThrowIfCancellationRequested();
             Socket socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
             try
             {
-                IAsyncResult pending = socket.BeginConnect(address, port, null, null);
+                IPEndPoint endpoint = new IPEndPoint(address, port);
+                IAsyncResult pending = connect == null ? socket.BeginConnect(endpoint, null, null) : connect(socket, endpoint);
                 using (System.Threading.WaitHandle wait = pending.AsyncWaitHandle)
                 {
                     WaitForConnect(wait, connectTimeoutMs, cancellation);
@@ -245,22 +247,31 @@ namespace SeccFirmwarePackager
 
         public List<LupVersion> QueryVersions(IList<FirmwareEntry> entries, int timeoutMs)
         {
-            if (entries == null || entries.Count < 1 || entries.Count > 5)
+            if (entries == null || entries.Count < 1 || entries.Count > Packager.MaxEntries)
                 throw new InvalidDataException("版本查询目标数量无效。");
-            byte[] payload = new byte[entries.Count + 1];
-            payload[0] = (byte)entries.Count;
-            for (int i = 0; i < entries.Count; i++) payload[i + 1] = (byte)entries[i].Type;
-            byte[] reply = Exchange(6, payload, timeoutMs);
-            if (reply.Length < 1 || reply[0] != entries.Count)
+            List<byte> payload = new List<byte> { 0 };
+            foreach (FirmwareEntry entry in entries)
+                if (entry.Type != FirmwareType.SecureChip) payload.Add((byte)entry.Type);
+
+            payload[0] = (byte)(payload.Count - 1);
+            if (payload[0] > 5)
+                throw new InvalidDataException("版本查询目标数量无效。");
+            byte[] reply = payload[0] == 0 ? new byte[] { 0 } : Exchange(6, payload.ToArray(), timeoutMs);
+            if (reply.Length < 1 || reply[0] != payload[0])
                 throw new InvalidDataException("设备版本应答的目标数量错误。");
             List<LupVersion> versions = new List<LupVersion>();
             UTF8Encoding utf8 = new UTF8Encoding(false, true);
             int offset = 1;
-            for (int i = 0; i < entries.Count; i++)
+            foreach (FirmwareEntry entry in entries)
             {
+                if (entry.Type == FirmwareType.SecureChip)
+                {
+                    versions.Add(new LupVersion { Type = entry.Type, Status = 2 });
+                    continue;
+                }
                 if (reply.Length - offset < 3) throw new InvalidDataException("设备版本应答被截断。");
                 int type = reply[offset++], state = reply[offset++], length = reply[offset++];
-                if (type != (int)entries[i].Type || state > 3 || length > reply.Length - offset ||
+                if (type != (int)entry.Type || state > 3 || length > reply.Length - offset ||
                     (state == 0 && length == 0) || (state != 0 && length != 0))
                     throw new InvalidDataException("设备版本应答的目标、状态或长度无效。");
                 string value = null;
@@ -272,7 +283,7 @@ namespace SeccFirmwarePackager
                         if (Char.IsControl(c)) throw new InvalidDataException("设备版本包含无效字符。");
                 }
                 offset += length;
-                versions.Add(new LupVersion { Type = entries[i].Type, Status = (byte)state, Value = value });
+                versions.Add(new LupVersion { Type = entry.Type, Status = (byte)state, Value = value });
             }
             if (offset != reply.Length) throw new InvalidDataException("设备版本应答存在多余数据。");
             return versions;
