@@ -154,7 +154,7 @@ internal static class CoreTests
         b = Copy(valid); b[10] = 0; b[11] = 0; Fails(delegate { Packager.VerifyBytes(b); }, "包头长度");
         b = Copy(valid); b[12] ^= 1; Fails(delegate { Packager.VerifyBytes(b); }, "总长度");
         b = Copy(valid); b[16] = 0; Fails(delegate { Packager.VerifyBytes(b); }, "数量");
-        b = Copy(valid); b[16] = 6; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "数量");
+        b = Copy(valid); b[16] = 7; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "数量");
         b = Copy(valid); b[0x28 + 5 * 256] = 1; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "包头区域");
         b = Copy(valid); b[0x28 + 0x6E] = 1; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "预留区");
         b = Copy(valid); b[0x28 + 256] = 1; Rehash(b); Fails(delegate { Packager.VerifyBytes(b); }, "类型");

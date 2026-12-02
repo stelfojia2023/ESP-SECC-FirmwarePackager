@@ -64,7 +64,7 @@ namespace SeccFirmwarePackager
 
     internal static class AppearanceSettings
     {
-        private static string DirectoryPath()
+        internal static string DirectoryPath()
         {
             string isolated = Environment.GetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR");
             if (!String.IsNullOrWhiteSpace(isolated)) return isolated;
@@ -437,15 +437,17 @@ namespace SeccFirmwarePackager
         private Size packagePageSize;
         private Size upgradePageSize;
 
-        public MainForm()
+        public MainForm() : this(MaintenanceNetwork.CreateDefault()) { }
+
+        internal MainForm(MaintenanceNetwork maintenanceNetwork)
         {
             UiColors.Apply(AppearanceSettings.Load());
-            upgradePage = new UpgradePage();
+            upgradePage = new UpgradePage(maintenanceNetwork);
             upgradePage.ResultReported += delegate(string message, bool error)
             {
                 AppendResult(message, error ? UiColors.Error : UiColors.Ink);
             };
-            Text = "打包工具 · V0.0.15"; Name = "MainForm";
+            Text = "打包工具 · V0.0.16"; Name = "MainForm";
             MinimumSize = new Size(1100, 720);
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Max(1100, Math.Min(1320, work.Width - 24)), Math.Max(720, Math.Min(792, work.Height - 24)));
@@ -488,13 +490,14 @@ namespace SeccFirmwarePackager
             workspace = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 3,
                 Padding = new Padding(18, 4, 18, 14), Margin = Padding.Empty };
             workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55)); workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-            workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, 440));
+            FirmwareType[] types = { FirmwareType.PFC, FirmwareType.LLC, FirmwareType.M4,
+                FirmwareType.SecureChip, FirmwareType.PLC, FirmwareType.ESP32 };
+            workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, 88 * types.Length));
             workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
             workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, 270)); packageScroll.Controls.Add(workspace);
-            TableLayoutPanel inputs = CardLayout(5); inputs.Name = "InputsCard"; inputs.BackColor = UiColors.Canvas;
-            for (int i = 0; i < 5; i++) inputs.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
+            TableLayoutPanel inputs = CardLayout(types.Length); inputs.Name = "InputsCard"; inputs.BackColor = UiColors.Canvas;
+            for (int i = 0; i < types.Length; i++) inputs.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / types.Length));
             workspace.Controls.Add(inputs, 0, 0);
-            FirmwareType[] types = { FirmwareType.PFC, FirmwareType.LLC, FirmwareType.M4, FirmwareType.PLC, FirmwareType.ESP32 };
             for (int i = 0; i < types.Length; i++)
             {
                 TableLayoutPanel staging = new TableLayoutPanel { ColumnCount = 7, RowCount = 2 };
@@ -502,7 +505,7 @@ namespace SeccFirmwarePackager
                 Control[] c = new Control[7]; for (int n = 0; n < 7; n++) c[n] = staging.GetControlFromPosition(n, 1);
                 SectionCard card = new SectionCard { Name = "FirmwareCard_" + types[i], Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 6), Padding = new Padding(12, 8, 12, 10) };
                 TableLayoutPanel item = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Margin = Padding.Empty, BackColor = Color.Transparent };
-                item.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
+                item.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, types[i] == FirmwareType.SecureChip ? 118 : 94));
                 item.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); item.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 item.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
                 item.RowStyles.Add(new RowStyle(SizeType.Percent, 50)); item.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
@@ -511,10 +514,11 @@ namespace SeccFirmwarePackager
                 item.Controls.Add(c[1], 1, 0); item.SetColumnSpan(c[1], 2);
                 item.Controls.Add(c[2], 3, 0); item.Controls.Add(c[3], 3, 1);
                 item.Controls.Add(c[4], 1, 1); item.Controls.Add(c[5], 2, 1);
-                ConfigureIcon((Button)c[2], "folder", "选择 " + types[i] + " 固件");
-                ConfigureIcon((Button)c[3], "clear", "清除 " + types[i] + " 选择（不删除文件）");
-                rows[i].PathBox.AccessibleName = types[i] + " 固件路径";
-                rows[i].NameBox.AccessibleName = types[i] + " 固件名称"; rows[i].VersionBox.AccessibleName = types[i] + " 固件版本";
+                string label = Packager.DisplayName(types[i]);
+                ConfigureIcon((Button)c[2], "folder", "选择 " + label + " 固件");
+                ConfigureIcon((Button)c[3], "clear", "清除 " + label + " 选择（不删除文件）");
+                rows[i].PathBox.AccessibleName = label + " 固件路径";
+                rows[i].NameBox.AccessibleName = label + " 固件名称"; rows[i].VersionBox.AccessibleName = label + " 固件版本";
                 // Size is shown in the dynamic list rather than repeated in each card.
                 c[6].Parent = null; c[6].Visible = false;
                 card.Controls.Add(item); inputs.Controls.Add(card, 0, i); staging.Dispose();
@@ -817,7 +821,7 @@ namespace SeccFirmwarePackager
             row.Type = type;
             rows.Add(row);
             Label label = new Label();
-            label.Text = type.ToString();
+            label.Text = Packager.DisplayName(type);
             label.Dock = DockStyle.Fill;
             label.Margin = new Padding(4, 4, 8, 4);
             label.TextAlign = ContentAlignment.MiddleCenter;
@@ -903,7 +907,7 @@ namespace SeccFirmwarePackager
                 help.Text = "操作说明"; help.StartPosition = FormStartPosition.CenterParent;
                 help.Size = new Size(650, 520); help.MinimumSize = new Size(480, 360); help.BackColor = UiColors.Canvas;
                 TextBox text = new TextBox { Name = "HelpText", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = UiColors.Canvas, Font = Font };
-                text.Text = "文件与版本\r\n名称为文件名去掉扩展名；PFC/LLC/M4/ESP32 需 .bin，PLC 不限后缀。V/v 版本取至下一个下划线或点；PLC 的 maya 版本保留点号，取至下一个下划线。名称和版本可修改，分别最多 39 和 19 个 UTF-8 字节。生成 V2 联合包时从 M4 原生包头提取魔术字。手动选入缺版本文件后须补填才能生成。\r\n\r\n一键加载\r\n仅扫描当前文件夹；按 PFC、LLC、M4、PLC、ESP32 前缀识别，大小写不敏感；PLC 不限后缀，其他类型识别 .bin。同类唯一且有效才更新；多文件、缺版本或无效项保留原选择并提示。一键清理不删除磁盘文件，不清 FTP 配置和输出位置。\r\n\r\n大小限制\r\n文件不可为空。PFC/LLC 预算：256,000 字节（250 KiB）；M4 预算：524,288 字节（512 KiB）；PLC 预算：2,097,152 字节（2 MiB）。超过预算提示但可继续。ESP32 上限：2,621,440 字节（2.5 MiB）；整包最多 6,291,456 字节（6 MiB），含包头和对齐。加载和生成都会检查。\r\n\r\nFTP\r\n生成后默认上传该联合包，也可独立选任意本地文件。联合包上传前校验；普通文件不做包格式校验。打开 FTP 目录可查看服务器返回条目，同名仅比较名称。普通 FTP 明文传输，服务器同名文件可能覆盖。\r\n\r\n查看包头\r\n生成成功后可查看本次包最前 4096 字节；只读，不改变文件，也不读取后续固件内容。地址范围 0x0000～0x0FFF。\r\n\r\n设备升级\r\n生成的联合包会自动关联至升级页面，也可拖入或选择其他 BIN。本地升级先校验包并确认设备地址；接收校验不等于安装完成，等待超时不会取消设备安装，可在本次会话继续等待。真实设备尚未联调；远程运营平台接口尚未接入。";
+                text.Text = "文件与版本\r\n名称为文件名去掉扩展名；PFC/LLC/M4/ESP32 与 Secure Chip 联调用 .bin，PLC 不限后缀。V/v 版本取至下一个下划线或点；PLC 的 maya 版本保留点号，取至下一个下划线。名称和版本可修改，分别最多 39 和 19 个 UTF-8 字节。生成 V2 联合包时从 M4 原生包头提取魔术字。手动选入缺版本文件后须补填才能生成。\r\n\r\n一键加载\r\n仅扫描当前文件夹；按 PFC、LLC、M4、secure_、PLC、ESP32 前缀识别，大小写不敏感；PLC 不限后缀，其他类型识别 .bin。同类唯一且有效才更新；多文件、缺版本或无效项保留原选择并提示。一键清理不删除磁盘文件，不清 FTP 配置和输出位置。\r\n\r\n大小限制\r\n文件不可为空。PFC/LLC 预算：256,000 字节（250 KiB）；M4 预算：524,288 字节（512 KiB）；PLC 预算：2,097,152 字节（2 MiB）。超过预算提示但可继续。ESP32 上限：2,621,440 字节（2.5 MiB）；整包最多 6,291,456 字节（6 MiB），含包头和对齐。加载和生成都会检查。\r\n\r\nFTP\r\n生成后默认上传该联合包，也可独立选任意本地文件。联合包上传前校验；普通文件不做包格式校验。打开 FTP 目录可查看服务器返回条目，同名仅比较名称。普通 FTP 明文传输，服务器同名文件可能覆盖。\r\n\r\n查看包头\r\n生成成功后可查看本次包最前 4096 字节；只读，不改变文件，也不读取后续固件内容。地址范围 0x0000～0x0FFF。\r\n\r\n设备升级\r\n生成的联合包会自动关联至升级页面，也可拖入或选择其他 BIN。本地升级先校验包并确认设备地址；接收校验不等于安装完成，等待超时不会取消设备安装，可在本次会话继续等待。真实设备尚未联调；远程运营平台接口尚未接入。";
                 text.Text += "\r\n\r\n界面配色\r\n点击顶部右侧色圈即可切换界面配色，选中项带外环；首次为银色，之后恢复上次选择。";
                 help.Padding = new Padding(20); help.Controls.Add(text);
                 help.Shown += delegate { text.Select(0, 0); };
@@ -1037,14 +1041,14 @@ namespace SeccFirmwarePackager
             }
             finally { changing = false; }
             RefreshPreview();
-            ShowInputResult("已清空五类固件选择；磁盘文件、FTP 配置和输出位置均未改变。", false);
+            ShowInputResult("已清空固件选择。", false);
         }
 
         private void SelectInput(Row row)
         {
             using (OpenFileDialog dialog = new OpenFileDialog())
             {
-                dialog.Title = "选择 " + row.Type + " 固件";
+                dialog.Title = "选择 " + Packager.DisplayName(row.Type) + " 固件";
                 dialog.Filter = row.Type == FirmwareType.PLC ? "所有文件 (*.*)|*.*" : "固件文件 (*.bin)|*.bin|所有文件 (*.*)|*.*";
                 dialog.CheckFileExists = true;
                 dialog.Multiselect = false;
@@ -1216,7 +1220,7 @@ namespace SeccFirmwarePackager
                 row.SizeLabel.Text = size;
                 string offset = "待校验";
                 if (plan != null) foreach (FirmwareEntry entry in plan.Entries) if (entry.Type == row.Type) { offset = "0x" + entry.Offset.ToString("X8"); break; }
-                grid.Rows.Add(row.Type, row.PathBox.Text, "大小：" + size, "偏移：" + offset);
+                grid.Rows.Add(Packager.DisplayName(row.Type), row.PathBox.Text, "大小：" + size, "偏移：" + offset);
             }
             previewCard.Visible = grid.Rows.Count > 0;
             int rowPixels = 0; foreach (DataGridViewRow visibleRow in grid.Rows) rowPixels += visibleRow.Height;
@@ -1496,7 +1500,7 @@ namespace SeccFirmwarePackager
             text.AppendFormat("联合包大小：{0:N0} 字节；固件数量：{1}\r\n", report.TotalSize, report.Entries.Count);
             foreach (FirmwareEntry entry in report.Entries)
             {
-                text.AppendFormat("{0}  {1}  {2}  大小：{3:N0} 字节\r\n", entry.Type, entry.Name, entry.Version, entry.Size);
+                text.AppendFormat("{0}  {1}  {2}  大小：{3:N0} 字节\r\n", Packager.DisplayName(entry.Type), entry.Name, entry.Version, entry.Size);
             }
             foreach (string warning in report.Warnings) text.AppendLine("\r\n警告：" + warning);
             sounds.Play("success");
@@ -1507,11 +1511,14 @@ namespace SeccFirmwarePackager
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static int Main(string[] args)
         {
+            if (args.Length != 0 && args[0] == "--maintenance-ip")
+                return WindowsMaintenanceNetwork.RunElevatedCommand(args);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
+            return 0;
         }
     }
 }

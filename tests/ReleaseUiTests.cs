@@ -548,7 +548,7 @@ internal static class ReleaseUiTests
             // swatch clicks fail while another window still owns activation.
             Thread.Sleep(3000);
             process.Refresh();
-            if (!process.MainWindowTitle.Contains("V0.0.15")) throw new Exception("Release window version is incorrect.");
+            if (!process.MainWindowTitle.Contains("V0.0.16")) throw new Exception("Release window version is incorrect.");
             IntPtr root = process.MainWindowHandle;
             uint id = (uint)process.Id;
             string settings = Environment.GetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR");
@@ -590,6 +590,26 @@ internal static class ReleaseUiTests
             if (Describe(plcVersion.Handle).Text != "maya-2.6.7.11") throw new Exception("Native PLC paste lost maya version.");
             Click(Button(root, "清除 PLC 选择（不删除文件）", 0).Handle);
             WaitUntil(delegate { return Describe(plcPath.Handle).Text == ""; }, "PLC input did not clear after native tests.");
+            string secureInput = Path.Combine(work, "secure_board_v12.3_debug.bin");
+            File.WriteAllBytes(secureInput, new byte[] { 6, 0xbb, 0xcc });
+            Node browseSecure = Button(root, "选择 Secure Chip 固件", 0);
+            Node securePath = EditInRow(root, browseSecure, 0);
+            if (!(browseM4.Bounds.Top < browseSecure.Bounds.Top && browseSecure.Bounds.Top < browsePlc.Bounds.Top))
+                throw new Exception("Secure Chip row is outside its M4/PLC placement.");
+            RealDrag(securePath.Handle, secureInput);
+            WaitUntil(delegate { return Describe(securePath.Handle).Text == secureInput; }, "Native Secure Chip drag did not populate path.");
+            Node secureVersion = EditInMetadataRow(root, browseSecure, 1);
+            if (Describe(secureVersion.Handle).Text != "v12") throw new Exception("Native Secure Chip drag used the wrong version.");
+            Node clearSecure = Button(root, "清除 Secure Chip 选择（不删除文件）", 0);
+            Click(clearSecure.Handle);
+            WaitUntil(delegate { return Describe(securePath.Handle).Text == ""; }, "Secure Chip input did not clear after drag.");
+            Click(browseSecure.Handle);
+            ChooseFile(id, "选择 Secure Chip 固件", secureInput);
+            WaitUntil(delegate { return Describe(securePath.Handle).Text == secureInput; }, "Secure Chip file dialog did not populate path.");
+            if (Describe(secureVersion.Handle).Text != "v12") throw new Exception("Secure Chip file dialog used the wrong version.");
+            Click(clearSecure.Handle);
+            WaitUntil(delegate { return Describe(securePath.Handle).Text == ""; }, "Secure Chip input did not clear after selection.");
+            Console.WriteLine("PASS native Secure Chip drag, selection and filename version");
             Click(browseM4.Handle);
             ChooseFile(id, "选择 M4 固件", input);
             Node m4Path = EditInRow(root, browseM4, 0);
@@ -654,7 +674,7 @@ internal static class ReleaseUiTests
                 System.Text.RegularExpressions.Regex.Matches(beforeClear, @"(?m)^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] ").Count < 4)
                 throw new Exception("Operation results or timestamps were not retained.");
             Click(Button(root, "一键清理", 0).Handle);
-            WaitUntil(delegate { return Describe(history.Handle).Text.Contains("已清空五类固件选择"); }, "Clear result did not appear.");
+            WaitUntil(delegate { return Describe(history.Handle).Text.Contains("已清空固件选择"); }, "Clear result did not appear.");
             string afterClear = Describe(history.Handle).Text;
             if (!afterClear.Contains("打包失败") || !afterClear.Contains("打包并校验成功") || !afterClear.Contains("已查看包头"))
                 throw new Exception("Clearing inputs removed operation history.");

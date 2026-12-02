@@ -159,6 +159,32 @@ internal static class LocalUpgradeProtocolTests
         MustRejectVersions(new byte[] { 0, 0, 2, 3, 1, 0, 5, 1, 0, 0 }, "trailing byte");
     }
 
+    private static void TestSecureChipVersionIsNotRequested()
+    {
+        FirmwareEntry secure = new FirmwareEntry { Type = (FirmwareType)6, Version = "V3" };
+        PartialTransport transport = new PartialTransport(Frame(6, 1, 0, 0, 2, 3, 0, 2, 0x56, 0x31, 5, 2, 0));
+        using (Lup1Connection client = new Lup1Connection(transport))
+        {
+            List<FirmwareEntry> targets = Targets();
+            targets.Insert(1, secure);
+            List<LupVersion> actual = client.QueryVersions(targets, 1000);
+            if (actual.Count != 3 || actual[0].Value != "V1" || actual[1].Type != secure.Type ||
+                actual[1].Status != 2 || actual[1].Value != null || actual[2].Type != FirmwareType.ESP32)
+                throw new Exception("Secure Chip must be represented as unsupported in the original target order.");
+        }
+        if (transport.Sent.Count != 19 || transport.Sent[5] != 6 || transport.Sent[16] != 2 ||
+            transport.Sent[17] != 3 || transport.Sent[18] != 5)
+            throw new Exception("Secure Chip must not be sent in the LUP1 version query.");
+        PartialTransport noQuery = new PartialTransport(new byte[0]);
+        using (Lup1Connection client = new Lup1Connection(noQuery))
+        {
+            List<LupVersion> actual = client.QueryVersions(new[] { secure }, 1000);
+            if (actual.Count != 1 || actual[0].Type != secure.Type || actual[0].Status != 2 ||
+                noQuery.Sent.Count != 0)
+                throw new Exception("A Secure Chip-only package must not send an empty LUP1 version query.");
+        }
+    }
+
     private static void TestBadBlockAcknowledgements()
     {
         byte[] task = new byte[16];
@@ -204,6 +230,8 @@ internal static class LocalUpgradeProtocolTests
             TestInvalidFrames();
             TestLegacyStartError();
             TestVersionsAndCoalescing();
+            TestSecureChipVersionIsNotRequested();
+            Console.WriteLine("PASS Secure Chip type 6 is displayed as unsupported and excluded from LUP1 version requests");
             TestBadBlockAcknowledgements();
             TestPendingConnectCanBeCanceled();
             Console.WriteLine("PASS LUP1 short I/O, coalescing, malformed frames, legacy result 13, version replies, block acknowledgements and connect cancellation");

@@ -8,7 +8,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace SeccFirmwarePackager
 {
-    public enum FirmwareType : ushort { PFC = 1, LLC = 2, M4 = 3, PLC = 4, ESP32 = 5 }
+    public enum FirmwareType : ushort { PFC = 1, LLC = 2, M4 = 3, PLC = 4, ESP32 = 5, SecureChip = 6 }
 
     public sealed class FirmwareInput
     {
@@ -40,12 +40,18 @@ namespace SeccFirmwarePackager
 
     public static class Packager
     {
+        internal static string DisplayName(FirmwareType type)
+        {
+            return type == FirmwareType.SecureChip ? "Secure Chip" : type.ToString();
+        }
+
         public const int HeaderSize = 4096;
         public const int Alignment = 4096;
         public const int MaxPackageSize = 6 * 1024 * 1024;
         public const int MaxEsp32Size = 5 * 1024 * 1024 / 2;
         public const int DirectoryOffset = 0x28;
         public const int EntrySize = 256;
+        internal const int MaxEntries = 6;
         public const int PackageMd5Offset = 24;
         public const int MetadataSlotSize = 40;
         public const int MaxMetadataBytes = MetadataSlotSize - 1;
@@ -83,6 +89,7 @@ namespace SeccFirmwarePackager
                 case FirmwareType.M4: return 512 * 1024;
                 case FirmwareType.PLC: return 2 * 1024 * 1024;
                 case FirmwareType.ESP32: return MaxEsp32Size;
+                case FirmwareType.SecureChip: return MaxPackageSize;
                 default: throw new InvalidDataException("不支持的固件类型：" + (int)type);
             }
         }
@@ -119,7 +126,7 @@ namespace SeccFirmwarePackager
                 selected.Add(input);
             }
             if (selected.Count == 0) throw new InvalidDataException("未选择固件，请至少选择一种固件。");
-            if (selected.Count > 5) throw new InvalidDataException("固件数量不能超过 5 个。");
+            if (selected.Count > MaxEntries) throw new InvalidDataException("固件数量不能超过 " + MaxEntries + " 个。");
             selected.Sort(delegate(FirmwareInput a, FirmwareInput b) { return ((int)a.Type).CompareTo((int)b.Type); });
             PackageReport report = new PackageReport();
             long next = HeaderSize;
@@ -253,7 +260,7 @@ namespace SeccFirmwarePackager
             if (Get32(data, 12) != (uint)data.Length) throw new InvalidDataException("声明总长度与实际文件长度不一致，文件可能被截断。");
             if (data.Length % Alignment != 0) throw new InvalidDataException("联合包总长度未按 4 KiB 对齐。");
             int count = Get16(data, 16);
-            if (count < 1 || count > 5) throw new InvalidDataException("固件数量必须为 1～5。");
+            if (count < 1 || count > MaxEntries) throw new InvalidDataException("固件数量必须为 1～" + MaxEntries + "。");
             if (Get16(data, 18) != EntrySize || Get32(data, 20) != DirectoryOffset)
                 throw new InvalidDataException("固件目录格式不受支持。");
             CheckZero(data, DirectoryOffset + count * EntrySize, HeaderSize, "未使用的目录和包头区域");
@@ -266,7 +273,7 @@ namespace SeccFirmwarePackager
             {
                 int baseOffset = DirectoryOffset + i * EntrySize;
                 int typeValue = Get16(data, baseOffset);
-                if (typeValue < 1 || typeValue > 5 || typeValue <= previousType)
+                if (typeValue < 1 || typeValue > (ushort)FirmwareType.SecureChip || typeValue <= previousType)
                     throw new InvalidDataException("固件类型不支持、重复或未按规定顺序排列。");
                 previousType = typeValue;
                 CheckZero(data, baseOffset + 0x6E, baseOffset + EntrySize, "目录扩展预留区");

@@ -26,7 +26,7 @@ def read_package(path: Path) -> tuple[bytes, list[dict]]:
     )
     assert (magic, version, head, entry_size, directory) == (b"SECCPKG2", 2, 4096, 256, 0x28), path
     assert total == len(data) and total <= 6 * 1024 * 1024 and total % 4096 == 0, path
-    assert 1 <= count <= 5, path
+    assert 1 <= count <= 6, path
     assert not any(data[0x28 + 256 * count : 4096]), path
     zeroed = bytearray(data)
     zeroed[24:40] = bytes(16)
@@ -39,7 +39,7 @@ def read_package(path: Path) -> tuple[bytes, list[dict]]:
         kind, name_len, offset, size, file_md5, version_len = struct.unpack_from(
             "<HHII16sH", data, base
         )
-        assert 1 <= kind <= 5 and kind > previous, path
+        assert 1 <= kind <= 6 and kind > previous, path
         assert 0 < name_len <= 39 and 0 < version_len <= 19, path
         name = data[base + 0x1E : base + 0x1E + name_len].decode("utf-8", "strict")
         version_text = data[base + 0x46 : base + 0x46 + version_len].decode("utf-8", "strict")
@@ -105,11 +105,32 @@ def check_limits(root: Path) -> None:
     print("PASS independent parser: soft budgets, ESP32 limit and exact 6 MiB package")
 
 
+def check_secure_chip(root: Path) -> None:
+    expected = {
+        "secure-single.bin": [6],
+        "secure-ac-combined.bin": [3, 4, 5, 6],
+        "secure-all-six.bin": [1, 2, 3, 4, 5, 6],
+    }
+    kinds = (*KINDS, "SecureChip")
+    for name, types in expected.items():
+        package, entries = read_package(root / name)
+        assert [entry["kind"] for entry in entries] == types, name
+        for entry, kind in zip(entries, types):
+            source_path = root / f"secure-chip-source-{kinds[kind - 1]}.bin"
+            source = source_path.read_bytes()
+            assert entry["name"] == f"Firmware{kind}" and entry["version"] == "V2", name
+            assert entry["magic"] == ("fixture-M4" if kind == 3 else ""), name
+            assert entry["size"] == len(source), name
+            assert package[entry["offset"] : entry["offset"] + entry["size"]] == source, name
+    print("PASS independent parser: Windows Type 6 single/AC/all-six bytes, directory, padding and MD5")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: independent_verify.py <Windows core test result directory>")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Usage: independent_verify.py <Windows core results> [Windows new-format results]")
     test_root = Path(sys.argv[1])
     check_combinations(test_root)
     check_budget(test_root)
     check_limits(test_root)
-
+    if len(sys.argv) == 3:
+        check_secure_chip(Path(sys.argv[2]))

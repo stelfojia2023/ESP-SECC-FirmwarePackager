@@ -30,6 +30,15 @@ namespace SeccFirmwarePackager
         private readonly Button continueButton = new RaisedButton();
         private readonly Button stopUpgrade = new RaisedButton();
         private readonly Button readVersions = new RaisedButton();
+        private readonly Button configureIp = new RaisedButton();
+        private readonly Button restoreIp = new RaisedButton();
+        private readonly Button endWait = new RaisedButton();
+        private readonly MaintenanceNetwork maintenanceNetwork;
+        private MaintenanceConnection maintenanceBinding;
+        // WinForms acquires and releases the adapter lease on its UI thread.
+        private Mutex maintenanceLease;
+        private Guid maintenanceAdapter;
+        private CancellationTokenSource observationCancellation;
         private readonly FlowLayoutPanel localActions = new FlowLayoutPanel();
         private readonly Button browse = new RaisedButton();
         private readonly Button timeoutSettings = new RaisedButton();
@@ -80,6 +89,7 @@ namespace SeccFirmwarePackager
         {
             public IPAddress Address;
             public int Port;
+            public MaintenanceConnection Binding;
             public LocalUpgradeSnapshot Snapshot;
             public byte[] Task;
             public IList<LupVersion> Before;
@@ -93,8 +103,9 @@ namespace SeccFirmwarePackager
             public string Endpoint { get { return new IPEndPoint(Address, Port).ToString(); } }
         }
 
-        public UpgradePage()
+        public UpgradePage(MaintenanceNetwork maintenanceNetwork)
         {
+            this.maintenanceNetwork = maintenanceNetwork;
             Name = "UpgradePage"; Dock = DockStyle.Top; AutoSize = true; BackColor = UiColors.Canvas;
             Padding = new Padding(18, 4, 18, 14); Margin = Padding.Empty;
             ColumnCount = 1; RowCount = 4;
@@ -245,6 +256,10 @@ namespace SeccFirmwarePackager
             PrepareMode(readVersions, "ReadFirmwareVersionsButton", "读取固件版本");
             readVersions.Size = new Size(180, 40); readVersions.Click += ReadFirmwareVersionsClicked;
             localActions.Controls.Add(readVersions);
+            PrepareMode(endWait, "EndUpgradeWaitButton", "结束等待");
+            endWait.Size = new Size(180, 40); endWait.Click += EndWaitClicked;
+            tooltips.SetToolTip(endWait, "结束工具查询，设备可继续安装");
+            localActions.Controls.Add(endWait);
             resultBody.Controls.Add(localActions, 0, 3); resultBody.SetColumnSpan(localActions, 2);
             resultCard.Controls.Add(resultBody); Controls.Add(resultCard, 0, 2);
 
@@ -305,13 +320,14 @@ namespace SeccFirmwarePackager
 
         private TableLayoutPanel BuildLocalSettings()
         {
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty, BackColor = Color.Transparent };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 2, Margin = Padding.Empty, BackColor = Color.Transparent };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            localIp.Text = "192.168.198.50";
-            localPort.Text = "8090";
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            localIp.Text = MaintenanceNetwork.DeviceAddress.ToString();
+            localPort.Text = MaintenanceNetwork.DevicePort.ToString();
             layout.Controls.Add(FieldLabel("设备 IP"), 0, 0);
             layout.Controls.Add(new SoftField(localIp, false) { Dock = DockStyle.Fill }, 1, 0);
             layout.Controls.Add(FieldLabel("端口"), 2, 0);
@@ -329,6 +345,16 @@ namespace SeccFirmwarePackager
                 }
             };
             layout.Controls.Add(timeoutSettings, 4, 0);
+            FlowLayoutPanel networkActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
+            PrepareMode(configureIp, "ConfigureMaintenanceIpButton", "一键配 IP");
+            PrepareMode(restoreIp, "RestoreMaintenanceIpButton", "一键还原");
+            configureIp.Size = restoreIp.Size = new Size(124, 30);
+            configureIp.Click += delegate { ChangeMaintenanceIp(false); };
+            restoreIp.Click += delegate { ChangeMaintenanceIp(true); };
+            networkActions.Controls.Add(configureIp);
+            networkActions.Controls.Add(restoreIp);
+            layout.Controls.Add(networkActions, 0, 1);
+            layout.SetColumnSpan(networkActions, 5);
             return layout;
         }
 
@@ -372,8 +398,8 @@ namespace SeccFirmwarePackager
                 RowStyles[3].Height = remote ? 0 : 142;
                 localMode.BackColor = remote ? UiColors.ButtonSecondary : UiColors.ButtonPrimary;
                 remoteMode.BackColor = remote ? UiColors.ButtonPrimary : UiColors.ButtonSecondary;
-                settingsBody.RowStyles[1].Height = remote ? 96 : 32;
-                RowStyles[1].Height = remote ? 160 : 96;
+                settingsBody.RowStyles[1].Height = remote ? 96 : 68;
+                RowStyles[1].Height = remote ? 160 : 132;
                 status.Text = remote ? "运营平台升级接口尚未接入。" : localStatusText;
                 status.ForeColor = !remote && localStatusError ? UiColors.Error : UiColors.Muted;
                 tooltips.SetToolTip(status, status.Text);
@@ -393,7 +419,107 @@ namespace SeccFirmwarePackager
             start.Text = upgradeInProgress && !remote ? "升级处理中…" : "开始升级";
             start.Enabled = !remote && candidateValid && !busy;
             readVersions.Enabled = !remote && !busy;
+            configureIp.Enabled = !remote && !busy;
+            restoreIp.Enabled = !remote && !busy && maintenanceNetwork.HasSnapshots;
+            endWait.Visible = !remote && observationCancellation != null;
+            endWait.Enabled = !remote && observationCancellation != null && !observationCancellation.IsCancellationRequested;
             UpdateResumeLayout();
+        }
+
+        private void ChangeMaintenanceIp(bool restoring)
+        {
+            if (busy || remote) return;
+            busy = true;
+            UpdateStart();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    IList<MaintenanceAdapter> candidates = maintenanceNetwork.Candidates(restoring);
+                    PostToUi(delegate
+                    {
+                        if (candidates.Count == 0)
+                        {
+                            Finish(restoring ? "请重新连接保留原配置的实体有线网卡。" :
+                                "未找到已接线的实体有线网卡。", true);
+                            return;
+                        }
+
+                        MaintenanceAdapter adapter = candidates.Count == 1 ? candidates[0] : SelectMaintenanceAdapter(candidates);
+                        if (shuttingDown) return;
+                        if (adapter == null) { Finish(null, false); return; }
+                        if (!restoring || maintenanceAdapter == adapter.Id) maintenanceBinding = null;
+                        SetLocalStatus((restoring ? "正在还原 " : "正在检查 ") + adapter.Name + "。", false);
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            try
+                            {
+                                string message;
+                                MaintenanceConnection binding = null;
+                                if (restoring) message = maintenanceNetwork.Restore(adapter);
+                                else binding = maintenanceNetwork.Configure(adapter, out message);
+                                PostToUi(delegate
+                                {
+                                    if (!restoring)
+                                    {
+                                        maintenanceBinding = binding;
+                                        maintenanceAdapter = adapter.Id;
+                                        localIp.Text = MaintenanceNetwork.DeviceAddress.ToString();
+                                        localPort.Text = MaintenanceNetwork.DevicePort.ToString();
+                                    }
+                                    else if (maintenanceAdapter == adapter.Id) maintenanceBinding = null;
+                                    Finish(message, false);
+                                });
+                            }
+                            catch (Exception ex) { PostToUi(delegate { Finish(adapter.Name + "：" + ex.Message, true); }); }
+                        });
+                    });
+                }
+                catch (Exception ex) { PostToUi(delegate { Finish(ex.Message, true); }); }
+            });
+        }
+
+        private MaintenanceAdapter SelectMaintenanceAdapter(IList<MaintenanceAdapter> candidates)
+        {
+            using (Form dialog = new Form
+            {
+                Name = "MaintenanceAdapterDialog", Text = "选择维护网卡",
+                ClientSize = new Size(510, 106), FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent,
+                Font = Font, AutoScaleMode = AutoScaleMode.Dpi, BackColor = UiColors.Canvas, ForeColor = UiColors.Ink
+            })
+            {
+                ComboBox adapters = new ComboBox
+                {
+                    Name = "MaintenanceAdapterChoice", AccessibleName = "已接线的实体有线网卡",
+                    DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(14, 14), Width = 482,
+                    BackColor = UiColors.Field, ForeColor = UiColors.Ink
+                };
+                foreach (MaintenanceAdapter adapter in candidates) adapters.Items.Add(adapter);
+                Button accept = new RaisedButton { Name = "ConfirmMaintenanceAdapter", Text = "确定", Enabled = false,
+                    DialogResult = DialogResult.OK, Location = new Point(324, 62), Size = new Size(82, 30) };
+                Button cancel = new RaisedButton { Text = "取消", DialogResult = DialogResult.Cancel,
+                    Location = new Point(414, 62), Size = new Size(82, 30) };
+                Style(accept, true);
+                Style(cancel, false);
+                adapters.SelectedIndexChanged += delegate { accept.Enabled = adapters.SelectedIndex >= 0; };
+                dialog.AcceptButton = accept;
+                dialog.CancelButton = cancel;
+                dialog.Controls.Add(adapters);
+                dialog.Controls.Add(accept);
+                dialog.Controls.Add(cancel);
+                return dialog.ShowDialog(FindForm()) == DialogResult.OK ? (MaintenanceAdapter)adapters.SelectedItem : null;
+            }
+        }
+
+        private void EndWaitClicked(object sender, EventArgs args)
+        {
+            if (observationCancellation == null || observationCancellation.IsCancellationRequested) return;
+            observationCancellation.Cancel();
+            Lup1Connection connection;
+            lock (connectionGate) { connection = activeConnection; }
+            CloseConnection(connection);
+            UpdateStart();
         }
 
         private void UpdateResumeLayout()
@@ -420,7 +546,7 @@ namespace SeccFirmwarePackager
                 for (int i = 0; i < lastTask.Snapshot.Report.Entries.Count; i++)
                 {
                     FirmwareEntry entry = lastTask.Snapshot.Report.Entries[i];
-                    details.Append("\r\n").Append(entry.Type).Append("  目标：").Append(entry.Version);
+                    details.Append("\r\n").Append(Packager.DisplayName(entry.Type)).Append("  目标：").Append(entry.Version);
                     if (lastTask.Before != null) details.Append("  升级前：").Append(VersionText(lastTask.Before[i]));
                     if (lastTask.Latest != null) details.Append("  当前：").Append(VersionText(lastTask.Latest[i]));
                 }
@@ -435,16 +561,46 @@ namespace SeccFirmwarePackager
             catch (InvalidOperationException) { }
         }
 
-        private Lup1Connection Connect(IPAddress address, int port, int timeoutMs)
+        private MaintenanceConnection BindingFor(IPAddress address, int port)
+        {
+            return MaintenanceNetwork.DeviceAddress.Equals(address) && port == MaintenanceNetwork.DevicePort ? maintenanceBinding : null;
+        }
+
+        private bool TryLeaseAdapter(MaintenanceConnection binding)
+        {
+            if (binding == null) return true;
+            try { maintenanceLease = MaintenanceNetwork.LockAdapter(binding.Adapter); }
+            catch (Exception ex)
+            {
+                if (!(ex is InvalidOperationException || ex is UnauthorizedAccessException)) throw;
+                SetLocalStatus(ex.Message, true);
+                ReportResult(ex.Message, true);
+                return false;
+            }
+            return true;
+        }
+
+        private void ReleaseAdapter()
+        {
+            if (maintenanceLease == null) return;
+            maintenanceLease.ReleaseMutex();
+            maintenanceLease.Dispose();
+            maintenanceLease = null;
+        }
+
+        private Lup1Connection Connect(IPAddress address, int port, int timeoutMs,
+            MaintenanceConnection binding, CancellationToken? observation = null)
         {
             if (shuttingDown) throw new OperationCanceledException("工具已关闭。");
-            Lup1Connection connection = new Lup1Connection(address, port, timeoutMs, shutdownCancellation.Token);
+            CancellationToken cancellation = observation ?? shutdownCancellation.Token;
+            Lup1Connection connection = new Lup1Connection(address, port, timeoutMs, cancellation,
+                binding == null ? null : binding.BeginConnect);
             lock (connectionGate)
             {
-                if (shuttingDown)
+                if (cancellation.IsCancellationRequested)
                 {
                     connection.Dispose();
-                    throw new OperationCanceledException("工具已关闭。");
+                    cancellation.ThrowIfCancellationRequested();
                 }
                 activeConnection = connection;
             }
@@ -472,12 +628,19 @@ namespace SeccFirmwarePackager
             }
             shutdownCancellation.Cancel();
             if (connection != null) connection.Dispose();
+            ReleaseAdapter();
         }
 
         private void Finish(string message, bool error)
         {
+            ReleaseAdapter();
             busy = false;
             upgradeInProgress = false;
+            if (observationCancellation != null)
+            {
+                observationCancellation.Dispose();
+                observationCancellation = null;
+            }
             transferActive = false;
             showingTransferProgress = false;
             UpdateTransferProgressVisibility();
@@ -571,7 +734,7 @@ namespace SeccFirmwarePackager
                 if (i != 0) text.Append("；");
                 FirmwareEntry entry = observed.Snapshot.Report.Entries[i];
                 LupVersion current = versions[i];
-                text.Append(entry.Type).Append(" 升级前：").Append(VersionText(observed.Before[i]))
+                text.Append(Packager.DisplayName(entry.Type)).Append(" 升级前：").Append(VersionText(observed.Before[i]))
                     .Append(" / 目标：").Append(entry.Version).Append(" / 当前：").Append(VersionText(current));
                 if (current.Status == 0)
                     text.Append(String.Equals(current.Value, entry.Version, StringComparison.Ordinal) ? "（一致）" : "（不一致）");
@@ -595,6 +758,8 @@ namespace SeccFirmwarePackager
             }
             string endpoint = new IPEndPoint(address, port).ToString();
             int timeout = connectTimeoutMs;
+            MaintenanceConnection binding = BindingFor(address, port);
+            if (!TryLeaseAdapter(binding)) return;
             busy = true;
             packagePath.Enabled = false; browse.Enabled = false;
             localIp.Enabled = false; localPort.Enabled = false; timeoutSettings.Enabled = false;
@@ -612,7 +777,7 @@ namespace SeccFirmwarePackager
                         new FirmwareEntry { Type = FirmwareType.M4 }, new FirmwareEntry { Type = FirmwareType.PLC },
                         new FirmwareEntry { Type = FirmwareType.ESP32 }
                     };
-                    connection = Connect(address, port, timeout);
+                    connection = Connect(address, port, timeout, binding);
                     foreach (LupVersion version in connection.QueryVersions(targets, timeout))
                         result.Append("\r\n").Append(version.Type).Append("：").Append(VersionText(version));
                 }
@@ -639,7 +804,7 @@ namespace SeccFirmwarePackager
                 if (i > 0) text.Append("\r\n");
                 FirmwareEntry entry = report.Entries[i];
                 LupVersion version = versions[i];
-                text.Append(entry.Type).Append("  目标：").Append(entry.Version);
+                text.Append(Packager.DisplayName(entry.Type)).Append("  目标：").Append(entry.Version);
                 if (before != null) text.Append("  升级前：").Append(VersionText(before[i]));
                 text.Append("  当前：").Append(VersionText(version));
             }
@@ -670,6 +835,9 @@ namespace SeccFirmwarePackager
         private void ObserveTask(ObservedTask observed, Lup1Connection initialConnection,
             int initialState, int queryTimeoutMs, int waitMs)
         {
+            CancellationTokenSource observation = CancellationTokenSource.CreateLinkedTokenSource(shutdownCancellation.Token);
+            CancellationToken cancellation = observation.Token;
+            PostToUi(delegate { observationCancellation = observation; UpdateStart(); });
             Stopwatch wait = Stopwatch.StartNew();
             Lup1Connection connection = initialConnection;
             LocalUpgradeSnapshot snapshot = observed.Snapshot;
@@ -678,10 +846,12 @@ namespace SeccFirmwarePackager
                 while (wait.ElapsedMilliseconds < waitMs)
                 {
                     if (shuttingDown) return;
+                    cancellation.ThrowIfCancellationRequested();
                     try
                     {
                         if (connection == null)
-                            connection = Connect(observed.Address, observed.Port, RemainingQueryTimeout(wait, waitMs, queryTimeoutMs));
+                            connection = Connect(observed.Address, observed.Port, RemainingQueryTimeout(wait, waitMs, queryTimeoutMs),
+                                observed.Binding, cancellation);
                         byte state;
                         if (initialState >= 0) { state = (byte)initialState; initialState = -1; }
                         else
@@ -769,6 +939,7 @@ namespace SeccFirmwarePackager
                     catch (Exception ex)
                     {
                         if (shuttingDown) return;
+                        cancellation.ThrowIfCancellationRequested();
                         if (!(ex is IOException || ex is TimeoutException || ex is System.Net.Sockets.SocketException)) throw;
                         CloseConnection(connection);
                         connection = null;
@@ -784,7 +955,8 @@ namespace SeccFirmwarePackager
                     }
                     int remaining = (int)Math.Max(0, waitMs - wait.ElapsedMilliseconds);
                     if (remaining == 0) break;
-                    Thread.Sleep(Math.Min(5000, remaining));
+                    if (cancellation.WaitHandle.WaitOne(Math.Min(5000, remaining)))
+                        cancellation.ThrowIfCancellationRequested();
                 }
                 CloseConnection(connection);
                 connection = null;
@@ -798,6 +970,20 @@ namespace SeccFirmwarePackager
             }
             catch (Exception ex)
             {
+                if (shuttingDown) return;
+                if (cancellation.IsCancellationRequested)
+                {
+                    CloseConnection(connection);
+                    connection = null;
+                    PostToUi(delegate
+                    {
+                        lastTask = observed;
+                        canResume = true;
+                        Finish(observed.Ended ? "已结束等待；设备任务已结束，" + observed.VersionResult + "。" :
+                            "已结束工具等待；设备可能仍在等待或执行安装。", false);
+                    });
+                    return;
+                }
                 if (!observed.Ended) throw;
                 PostToUi(delegate
                 {
@@ -835,6 +1021,7 @@ namespace SeccFirmwarePackager
         {
             if (busy || remote || !canResume || lastTask == null) return;
             ObservedTask observed = lastTask;
+            if (!TryLeaseAdapter(observed.Binding)) return;
             int queryTimeout = connectTimeoutMs, waitTimeout = waitTimeoutMs;
             busy = true;
             upgradeInProgress = true;
@@ -866,6 +1053,8 @@ namespace SeccFirmwarePackager
                 Finish("请输入有效的设备 IP 和端口。", true);
                 return;
             }
+            MaintenanceConnection binding = BindingFor(address, port);
+            if (!TryLeaseAdapter(binding)) return;
             string path = packagePath.Text;
             string endpoint = new IPEndPoint(address, port).ToString();
             int taskCandidateRevision = selectionRevision;
@@ -900,7 +1089,7 @@ namespace SeccFirmwarePackager
                         StringBuilder details = new StringBuilder();
                         foreach (FirmwareEntry entry in snapshot.Report.Entries)
                         {
-                            details.AppendLine(entry.Type + "  目标：" + entry.Version);
+                            details.AppendLine(Packager.DisplayName(entry.Type) + "  目标：" + entry.Version);
                             if (entry.Type != FirmwareType.PLC) continue;
                             if (!entry.Version.StartsWith("maya-", StringComparison.Ordinal))
                                 details.AppendLine("PLC 安装要求版本以小写 maya- 开头，请核对。");
@@ -918,7 +1107,7 @@ namespace SeccFirmwarePackager
                     }));
                     if (!packageApproved || shuttingDown) return;
                     PostToUi(delegate { SetLocalStatus("正在查询设备状态和升级前版本。", false); });
-                    using (Lup1Connection connection = Connect(address, port, queryTimeout))
+                    using (Lup1Connection connection = Connect(address, port, queryTimeout, binding))
                     {
                         PostToUi(delegate { ReportResult("TCP 已连接：" + endpoint, false); });
                         byte deviceStatus = connection.QueryStatus(queryTimeout);
@@ -934,7 +1123,7 @@ namespace SeccFirmwarePackager
                             for (int i = 0; i < snapshot.Report.Entries.Count; i++)
                             {
                                 FirmwareEntry entry = snapshot.Report.Entries[i];
-                                details.AppendLine(entry.Type + "  目标：" + entry.Version + "  升级前：" + VersionText(before[i]));
+                                details.AppendLine(Packager.DisplayName(entry.Type) + "  目标：" + entry.Version + "  升级前：" + VersionText(before[i]));
                             }
                             string message = "目标设备：" + endpoint + "\r\n设备升级前版本：\r\n" + details +
                                 "\r\n升级前版本相同或未知时，版本一致不能证明本次重新写入。确定发送？";
@@ -955,7 +1144,7 @@ namespace SeccFirmwarePackager
                         catch (Exception ex) { throw new IOException("开始应答未确认，无法查询本次任务：" + ex.Message, ex); }
                         ObservedTask observed = new ObservedTask
                         {
-                            Address = address, Port = port, Snapshot = snapshot, Task = task,
+                            Address = address, Port = port, Binding = binding, Snapshot = snapshot, Task = task,
                             Before = before, CandidateRevision = taskCandidateRevision
                         };
                         PostToUi(delegate
@@ -997,7 +1186,7 @@ namespace SeccFirmwarePackager
                             byte recovered;
                             try
                             {
-                                recovery = Connect(address, port, queryTimeout);
+                                recovery = Connect(address, port, queryTimeout, binding);
                                 recovered = recovery.QueryTask(task, queryTimeout);
                             }
                             catch (Exception recoveryError)
@@ -1089,7 +1278,7 @@ namespace SeccFirmwarePackager
             foreach (FirmwareEntry entry in report.Entries)
             {
                 if (info.Length > 0) info.Append("\r\n");
-                info.Append(entry.Type).Append("    ").Append(entry.Version);
+                info.Append(Packager.DisplayName(entry.Type)).Append("    ").Append(entry.Version);
             }
             packageInfo.ForeColor = UiColors.Ink;
             SetInfo(info.ToString(), report.Entries.Count);
