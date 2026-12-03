@@ -201,19 +201,19 @@ internal static class AppearanceTests
                 Match(Find(form, "UpgradePage").BackColor, values[6, 0], "upgrade page uses selected theme");
                 if (!SystemInformation.HighContrast)
                 {
-                    Button start = (Button)Find(form, "StartUpgradeButton");
-                    bool wasEnabled = start.Enabled;
+                    Button upgradeStart = (Button)Find(form, "StartUpgradeButton");
+                    bool wasEnabled = upgradeStart.Enabled;
                     try
                     {
-                        start.Enabled = true; // Exercise paint only; do not start a task.
-                        Color green = ButtonFaceSample(start);
+                        upgradeStart.Enabled = true; // Exercise paint only; do not start a task.
+                        Color green = ButtonFaceSample(upgradeStart);
                         Assert(green.B - green.R >= 90 && green.B - green.G >= 65, "green paints the enabled upgrade action blue");
                         Select(form, "silver");
-                        Color silver = ButtonFaceSample(start);
+                        Color silver = ButtonFaceSample(upgradeStart);
                         Assert(silver.B - silver.R < 90, "switching away restores the original face");
                         Select(form, "green");
                     }
-                    finally { start.Enabled = wasEnabled; }
+                    finally { upgradeStart.Enabled = wasEnabled; }
                 }
                 form.Size = form.MinimumSize; form.PerformLayout(); Application.DoEvents();
                 Assert(form.ClientRectangle.Contains(form.RectangleToClient(Find(form, "AppearanceSwatches").RectangleToScreen(Find(form, "AppearanceSwatches").ClientRectangle))),
