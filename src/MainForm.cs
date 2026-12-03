@@ -35,7 +35,7 @@ namespace SeccFirmwarePackager
             new UiPalette("pink", "粉色", "#F7E9ED", "#FCF7F8", "#FFFCFD", "#F6E8EC", "#F9F0F2", "#875B68", "#F1DCE3", "#D2B5BE", "#EECED9", "#F4E1E7", "#FBF4F6", "#EAC0CF"),
             new UiPalette("orange", "橙色", "#F8EBE2", "#FEF8F4", "#FFFCFA", "#F7E9E0", "#FAF1EA", "#886048", "#F3E1D3", "#D4B9A6", "#EECFB9", "#F4E2D6", "#FCF5F0", "#F2C6AA"),
             new UiPalette("yellow", "黄色", "#F7F1DF", "#FCFAF1", "#FFFDF7", "#F4ECD4", "#FAF6E9", "#796743", "#F1E8CC", "#D1C6A7", "#E9DDB3", "#F3EBD4", "#FBF9EF", "#ECDC9B"),
-            new UiPalette("green", "绿色", "#E7F1E9", "#F5FAF6", "#FCFFFC", "#E4EFE6", "#EFF6F0", "#496B54", "#D8EADD", "#AEC6B4", "#C9E2CF", "#DEEEE1", "#F3F9F4", "#B6D8BF")
+            new UiPalette("green", "绿色", "#E8ECE3", "#FCFDF9", "#FFFFFF", "#F4F6F0", "#F0F3ED", "#24578F", "#E0EAF7", "#C3CDC1", "#DCE7D9", "#DFEAF8", "#F5F8F2", "#B9C6AE")
         };
 
         public static UiPalette Find(string key)
@@ -132,6 +132,7 @@ namespace SeccFirmwarePackager
         public static readonly Color ButtonDisabledTint = Color.FromArgb(235, 236, 238);
         public static readonly Color ButtonShadeTint = Color.FromArgb(100, 107, 114);
         public static readonly Color ButtonShadow = Color.FromArgb(61, 67, 74);
+        public static readonly Color FogGreenAction = ColorTranslator.FromHtml("#2466C7");
         public static readonly Color ButtonHighlight = Color.White;
         public static readonly Color SurfaceShadow = Color.FromArgb(22, 45, 52, 64);
         public static readonly Color SurfaceHighlight = Color.FromArgb(215, 255, 255, 255);
@@ -396,11 +397,11 @@ namespace SeccFirmwarePackager
         private readonly TextBox output = new TextBox();
         private readonly RichTextBox details = new RichTextBox();
         private readonly TextBox status = new TextBox();
-        private readonly Button build = new RaisedButton();
+        private readonly Button build = new RaisedButton { IsPrimaryAction = true };
         private readonly FtpAddressBox ftpAddress = new FtpAddressBox();
         private readonly TextBox ftpUser = new TextBox();
         private readonly TextBox ftpPassword = new TextBox();
-        private readonly Button ftpUpload = new RaisedButton();
+        private readonly Button ftpUpload = new RaisedButton { IsPrimaryAction = true };
         private readonly Button ftpDirectory = new RaisedButton();
         private readonly Label ftpStatus = new Label();
         private readonly ToolTip tooltips = new ToolTip();
@@ -447,7 +448,7 @@ namespace SeccFirmwarePackager
             {
                 AppendResult(message, error ? UiColors.Error : UiColors.Ink);
             };
-            Text = "打包工具 · V0.0.16"; Name = "MainForm";
+            Text = "打包工具 · V0.0.17"; Name = "MainForm";
             MinimumSize = new Size(1100, 720);
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Max(1100, Math.Min(1320, work.Width - 24)), Math.Max(720, Math.Min(792, work.Height - 24)));

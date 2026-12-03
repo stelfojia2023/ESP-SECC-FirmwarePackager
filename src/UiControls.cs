@@ -6,8 +6,8 @@ using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.0.16.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.0.16.0")]
+[assembly: System.Reflection.AssemblyVersion("0.0.17.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.0.17.0")]
 
 namespace SeccFirmwarePackager
 {
@@ -57,6 +57,8 @@ namespace SeccFirmwarePackager
         }
         // Keep Text as a meaningful caption for accessibility even when not painted.
         public bool IconOnly { get { return iconOnly; } set { iconOnly = value; Invalidate(); } }
+        // Only real workflow actions opt in; mode selectors and navigation keep the light fill.
+        internal bool IsPrimaryAction { get; set; }
         public RaisedButton()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
@@ -87,11 +89,17 @@ namespace SeccFirmwarePackager
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             bool down = pressed && Enabled;
             Rectangle r = new Rectangle(UiMetrics.ButtonLeft, UiMetrics.ButtonTop + (down ? UiMetrics.ButtonPressOffset : 0), Width - UiMetrics.ButtonWidthTrim, Height - UiMetrics.ButtonHeightTrim);
-            Color face = Enabled ? BackColor : Blend(BackColor, UiColors.ButtonDisabledTint, UiMetrics.DisabledBlend);
-            if (hovered && Enabled) face = Blend(face, UiColors.ButtonHighlight, UiMetrics.HoverBlend);
-            Color top = Blend(face, UiColors.ButtonHighlight, down ? UiMetrics.PressedTopBlend : UiMetrics.TopBlend);
+            bool fogGreen = UiColors.Current.Key == "green";
+            bool blueAction = fogGreen && IsPrimaryAction && Enabled && !SystemInformation.HighContrast;
+            Color face = blueAction ? UiColors.FogGreenAction :
+                Enabled ? BackColor : Blend(BackColor, UiColors.ButtonDisabledTint, UiMetrics.DisabledBlend);
+            if (hovered && Enabled) face = Blend(face, UiColors.ButtonHighlight, blueAction ? .04F : UiMetrics.HoverBlend);
+            Color top = Blend(face, UiColors.ButtonHighlight, blueAction ? (down ? 0F : .04F) :
+                (down ? UiMetrics.PressedTopBlend : UiMetrics.TopBlend));
             Color bottom = Blend(face, UiColors.ButtonShadeTint, down ? UiMetrics.PressedBottomBlend : UiMetrics.BottomBlend);
-            using (GraphicsPath path = Round(r))
+            int corner = fogGreen && !IconOnly ? 18 : UiMetrics.ButtonCornerDiameter;
+            Color textColor = Enabled ? (blueAction ? Color.White : ForeColor) : SystemColors.GrayText;
+            using (GraphicsPath path = Round(r, corner))
             {
                 // Three restrained translucent layers approximate a soft contact
                 // shadow without a bitmap, and collapse when the button is pressed.
@@ -110,16 +118,18 @@ namespace SeccFirmwarePackager
                 }
                 using (LinearGradientBrush brush = new LinearGradientBrush(r, top, bottom, LinearGradientMode.Vertical))
                     e.Graphics.FillPath(brush, path);
-                using (Pen edge = new Pen(Blend(UiColors.Border, UiColors.Ink, down ? UiMetrics.PressedEdgeBlend : UiMetrics.EdgeBlend), UiMetrics.ButtonStroke))
+                Color edgeColor = blueAction ? Blend(face, Color.Black, .18F) :
+                    Blend(UiColors.Border, UiColors.Ink, down ? UiMetrics.PressedEdgeBlend : UiMetrics.EdgeBlend);
+                using (Pen edge = new Pen(edgeColor, UiMetrics.ButtonStroke))
                     e.Graphics.DrawPath(edge, path);
                 // A fine inner light edge gives the silver surface a small amount
                 // of material definition, not a thick bevel or glossy highlight.
                 Rectangle inner = r; inner.Inflate(-UiMetrics.ButtonRimInset, -UiMetrics.ButtonRimInset);
                 if (inner.Width > UiMetrics.ButtonRimMinSize && inner.Height > UiMetrics.ButtonRimMinSize)
                 {
-                    using (GraphicsPath rim = Round(inner))
+                    using (GraphicsPath rim = Round(inner, corner))
                     using (LinearGradientBrush light = new LinearGradientBrush(inner,
-                        Color.FromArgb(down ? UiMetrics.PressedRimTopAlpha : UiMetrics.RimTopAlpha, UiColors.ButtonHighlight), Color.FromArgb(UiMetrics.RimBottomAlpha, UiColors.ButtonHighlight), LinearGradientMode.Vertical))
+                        Color.FromArgb(blueAction ? (down ? 25 : 85) : (down ? UiMetrics.PressedRimTopAlpha : UiMetrics.RimTopAlpha), UiColors.ButtonHighlight), Color.FromArgb(UiMetrics.RimBottomAlpha, UiColors.ButtonHighlight), LinearGradientMode.Vertical))
                     using (Pen pen = new Pen(light, UiMetrics.ButtonStroke)) e.Graphics.DrawPath(pen, rim);
                 }
             }
@@ -131,15 +141,15 @@ namespace SeccFirmwarePackager
                 {
                     float x = iconOnly ? r.Left + (r.Width - size) / 2F : r.Left + UiMetrics.GlyphPadding;
                     float y = r.Top + (r.Height - size) / 2F;
-                    DrawGlyph(e.Graphics, new RectangleF(x, y, size, size), Enabled ? ForeColor : SystemColors.GrayText);
+                    DrawGlyph(e.Graphics, new RectangleF(x, y, size, size), textColor);
                     if (!iconOnly) { int offset = (int)Math.Ceiling(size + UiMetrics.GlyphTextGap); textRect.X += offset; textRect.Width -= offset; }
                 }
             }
             if (!iconOnly || glyph == ButtonGlyph.None)
-                TextRenderer.DrawText(e.Graphics, Text, Font, textRect, Enabled ? ForeColor : SystemColors.GrayText,
+                TextRenderer.DrawText(e.Graphics, Text, Font, textRect, textColor,
                     (TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) |
                     TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            if (Focused && ShowFocusCues) { r.Inflate(-UiMetrics.ButtonFocusInset, -UiMetrics.ButtonFocusInset); ControlPaint.DrawFocusRectangle(e.Graphics, r, ForeColor, face); }
+            if (Focused && ShowFocusCues) { r.Inflate(-UiMetrics.ButtonFocusInset, -UiMetrics.ButtonFocusInset); ControlPaint.DrawFocusRectangle(e.Graphics, r, blueAction ? Color.White : ForeColor, face); }
         }
         private Color OpaqueBackground()
         {
@@ -182,9 +192,9 @@ namespace SeccFirmwarePackager
             }
         }
 
-        private static GraphicsPath Round(Rectangle r)
+        private static GraphicsPath Round(Rectangle r, int corner)
         {
-            int d = Math.Min(UiMetrics.ButtonCornerDiameter, Math.Min(r.Width, r.Height));
+            int d = Math.Min(corner, Math.Min(r.Width, r.Height));
             GraphicsPath p = new GraphicsPath();
             p.AddArc(r.Left, r.Top, d, d, UiMetrics.ArcLeft, UiMetrics.ArcSweep); p.AddArc(r.Right - d, r.Top, d, d, UiMetrics.ArcTop, UiMetrics.ArcSweep);
             p.AddArc(r.Right - d, r.Bottom - d, d, d, UiMetrics.ArcRight, UiMetrics.ArcSweep); p.AddArc(r.Left, r.Bottom - d, d, d, UiMetrics.ArcBottom, UiMetrics.ArcSweep);
