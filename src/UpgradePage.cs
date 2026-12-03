@@ -26,7 +26,7 @@ namespace SeccFirmwarePackager
         private readonly Label lastTaskLabel = new Label();
         private readonly SectionCard logCard = Card("UpgradeOperationLogCard");
         private readonly TextBox operationLog = new TextBox();
-        private readonly Button start = new RaisedButton();
+        private readonly Button start = new RaisedButton { IsPrimaryAction = true };
         private readonly Button continueButton = new RaisedButton();
         private readonly Button stopUpgrade = new RaisedButton();
         private readonly Button readVersions = new RaisedButton();

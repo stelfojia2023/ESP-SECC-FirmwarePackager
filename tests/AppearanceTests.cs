@@ -61,6 +61,15 @@ internal static class AppearanceTests
         return (Find(form, "Appearance_" + key).AccessibilityObject.State & AccessibleStates.Checked) != 0;
     }
 
+    private static Color ButtonFaceSample(Control button)
+    {
+        using (Bitmap bitmap = new Bitmap(button.Width, button.Height))
+        {
+            button.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+            return bitmap.GetPixel(14, bitmap.Height / 2);
+        }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -78,7 +87,7 @@ internal static class AppearanceTests
                 {
                     check.Show(); Application.DoEvents();
                     Assert(Selected(check, "green"), "new process restores green");
-                    Match(check.BackColor, "#E7F1E9", "new process canvas");
+                    Match(check.BackColor, "#E8ECE3", "new process canvas");
                     check.Close();
                 }
                 Console.WriteLine("PASS new process restores saved appearance");
@@ -86,7 +95,7 @@ internal static class AppearanceTests
             }
             string[] names = { "silver", "blue", "purple", "pink", "orange", "yellow", "green" };
             string[] labels = { "银色", "蓝色", "紫色", "粉色", "橙色", "黄色", "绿色" };
-            string[] swatchColors = { "#C9CED2", "#B4CEE9", "#C5B9E4", "#EAC0CF", "#F2C6AA", "#ECDC9B", "#B6D8BF" };
+            string[] swatchColors = { "#C9CED2", "#B4CEE9", "#C5B9E4", "#EAC0CF", "#F2C6AA", "#ECDC9B", "#B9C6AE" };
             string[] tokens = { "Canvas", "Card", "CardTop", "CardBottom", "Field", "Blue", "SoftBlue", "Border", "ButtonPrimary", "ButtonSecondary", "ButtonIcon" };
             string[,] values = {
                 { "#EEEFF1", "#F7F8FA", "#FFFFFF", "#ECEEF1", "#F0F1F3", "#506575", "#E3E9E8", "#B9BEC5", "#DEE6E2", "#E7E9ED", "#F5F6F8" },
@@ -95,7 +104,7 @@ internal static class AppearanceTests
                 { "#F7E9ED", "#FCF7F8", "#FFFCFD", "#F6E8EC", "#F9F0F2", "#875B68", "#F1DCE3", "#D2B5BE", "#EECED9", "#F4E1E7", "#FBF4F6" },
                 { "#F8EBE2", "#FEF8F4", "#FFFCFA", "#F7E9E0", "#FAF1EA", "#886048", "#F3E1D3", "#D4B9A6", "#EECFB9", "#F4E2D6", "#FCF5F0" },
                 { "#F7F1DF", "#FCFAF1", "#FFFDF7", "#F4ECD4", "#FAF6E9", "#796743", "#F1E8CC", "#D1C6A7", "#E9DDB3", "#F3EBD4", "#FBF9EF" },
-                { "#E7F1E9", "#F5FAF6", "#FCFFFC", "#E4EFE6", "#EFF6F0", "#496B54", "#D8EADD", "#AEC6B4", "#C9E2CF", "#DEEEE1", "#F3F9F4" }
+                { "#E8ECE3", "#FCFDF9", "#FFFFFF", "#F4F6F0", "#F0F3ED", "#24578F", "#E0EAF7", "#C3CDC1", "#DCE7D9", "#DFEAF8", "#F5F8F2" }
             };
             using (Form form = (Form)Activator.CreateInstance(formType, true))
             {
@@ -133,6 +142,23 @@ internal static class AppearanceTests
                     Match(Find(form, "Path_PFC").BackColor, values[i, 4], names[i] + " input");
                     Match(Find(form, "UpgradePackagePath").BackColor, values[i, 4], names[i] + " upgrade input");
                     Match(Find(form, "BuildButton").BackColor, values[i, 8], names[i] + " main button");
+                    if (!SystemInformation.HighContrast)
+                    {
+                        Control build = Find(form, "BuildButton");
+                        Assert(!build.Enabled, "theme switch preserves package action disabled during FTP");
+                        Color sample;
+                        try
+                        {
+                            build.Enabled = true; // Render enabled without invoking the action.
+                            sample = ButtonFaceSample(build);
+                        }
+                        finally { build.Enabled = false; }
+                        bool hasBlueActionFill = sample.B - sample.R >= 90 && sample.B - sample.G >= 65;
+                        Assert(hasBlueActionFill == (names[i] == "green"),
+                            "only green paints the enabled package action blue");
+                        Color busySample = ButtonFaceSample(Find(form, "FtpUploadButton"));
+                        Assert(busySample.B - busySample.R < 90, "disabled upload never paints blue");
+                    }
                     Match(((DataGridView)Find(form, "PreviewGrid")).BackgroundColor, values[i, 1], names[i] + " grid");
                     Match(((DataGridView)Find(form, "PreviewGrid")).DefaultCellStyle.SelectionBackColor, values[i, 6], names[i] + " grid selection");
                     Assert(!Find(form, "FtpUploadButton").Enabled, "theme switch preserves busy state");
@@ -173,6 +199,22 @@ internal static class AppearanceTests
                 ((Button)Find(form, "UpgradePageTab")).PerformClick(); Application.DoEvents();
                 Assert(Find(form, "UpgradePage").Visible, "upgrade page remains accessible");
                 Match(Find(form, "UpgradePage").BackColor, values[6, 0], "upgrade page uses selected theme");
+                if (!SystemInformation.HighContrast)
+                {
+                    Button upgradeStart = (Button)Find(form, "StartUpgradeButton");
+                    bool wasEnabled = upgradeStart.Enabled;
+                    try
+                    {
+                        upgradeStart.Enabled = true; // Exercise paint only; do not start a task.
+                        Color green = ButtonFaceSample(upgradeStart);
+                        Assert(green.B - green.R >= 90 && green.B - green.G >= 65, "green paints the enabled upgrade action blue");
+                        Select(form, "silver");
+                        Color silver = ButtonFaceSample(upgradeStart);
+                        Assert(silver.B - silver.R < 90, "switching away restores the original face");
+                        Select(form, "green");
+                    }
+                    finally { upgradeStart.Enabled = wasEnabled; }
+                }
                 form.Size = form.MinimumSize; form.PerformLayout(); Application.DoEvents();
                 Assert(form.ClientRectangle.Contains(form.RectangleToClient(Find(form, "AppearanceSwatches").RectangleToScreen(Find(form, "AppearanceSwatches").ClientRectangle))),
                     "swatches fit the minimum upgrade window");
