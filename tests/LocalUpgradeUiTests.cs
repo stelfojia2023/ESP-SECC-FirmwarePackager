@@ -1976,6 +1976,10 @@ internal static class LocalUpgradeUiTests
         internal readonly List<Adapter> Devices = new List<Adapter>();
         internal Guid LastProbe, LastMutation, LastTaskAdapter;
         internal IPEndPoint Peer;
+        internal IPAddress LastTaskSource;
+        internal Action BeforeProbe;
+        internal Action BeforeAdd;
+        internal Action BeforeRemove;
 
         public IList<MaintenanceAdapter> ConnectedAdapters()
         {
@@ -2014,6 +2018,7 @@ internal static class LocalUpgradeUiTests
 
         public void AddAddress(Guid adapter, uint marker)
         {
+            if (BeforeAdd != null) BeforeAdd();
             Adapter device = Devices.Single(item => item.Id == adapter);
             LastMutation = adapter;
             device.AddressMarker = marker;
@@ -2023,6 +2028,7 @@ internal static class LocalUpgradeUiTests
 
         public void RemoveAddress(Guid adapter, uint marker)
         {
+            if (BeforeRemove != null) BeforeRemove();
             Adapter device = Devices.Single(item => item.Id == adapter);
             if (device.AddressMarker != marker) return;
             LastMutation = adapter;
@@ -2032,6 +2038,7 @@ internal static class LocalUpgradeUiTests
 
         public bool Probe(Guid adapter, IPAddress source)
         {
+            if (BeforeProbe != null) BeforeProbe();
             LastProbe = adapter;
             Adapter device = Devices.Single(item => item.Id == adapter);
             return source.ToString() == "192.168.198.51" ? device.TemporaryReachable : device.ExistingReachable;
@@ -2042,6 +2049,7 @@ internal static class LocalUpgradeUiTests
             if (device.Address.ToString() != "192.168.198.50" || device.Port != 8090)
                 throw new Exception("Maintenance attempted an unexpected device endpoint.");
             LastTaskAdapter = adapter;
+            LastTaskSource = source;
             Adapter selected = Devices.Single(item => item.Id == adapter);
             if (!selected.Connected || Peer == null) throw new SocketException((int)SocketError.NetworkDown);
             return socket.BeginConnect(Peer, null, null);
@@ -2061,12 +2069,131 @@ internal static class LocalUpgradeUiTests
     {
         Button action = Find<Button>(form, restore ? "RestoreMaintenanceIpButton" : "ConfigureMaintenanceIpButton");
         if (!action.Visible || !action.Enabled) throw new Exception("Maintenance action unavailable: " + action.Text);
+        Label status = Find<Label>(form, "MaintenanceIpStatus");
+        TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+        int previousLog = log.TextLength;
         action.PerformClick();
         WaitFor(delegate
         {
             return Find<Button>(form, "ConfigureMaintenanceIpButton").Enabled &&
-                Find<Label>(form, "UpgradeStatus").Text.Contains(expected);
-        }, "Maintenance did not report " + expected + ". State: " + Find<Label>(form, "UpgradeStatus").Text);
+                status.Text.Contains(expected);
+        }, "Maintenance did not report " + expected + ". State: " + status.Text);
+        if (!log.Text.Substring(previousLog).Contains(expected))
+            throw new Exception("Maintenance did not log " + expected);
+    }
+
+    private static void CheckMaintenanceFeedback(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        system.Devices.Add(new MaintenanceFixture.Adapter { Name = "USB Ethernet", ExistingReachable = true });
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-feedback")))
+        using (ManualResetEventSlim release = new ManualResetEventSlim())
+        {
+            system.BeforeProbe = delegate { release.Wait(5000); };
+            Button configure = Find<Button>(form, "ConfigureMaintenanceIpButton");
+            configure.PerformClick();
+            try
+            {
+                Control settings = Find<Control>(form, "UpgradeSettingsCard");
+                Label adapter = Find<Label>(settings, "MaintenanceAdapterStatus");
+                Label status = Find<Label>(settings, "MaintenanceIpStatus");
+                WaitFor(delegate
+                {
+                    return adapter.Visible && adapter.Text.Contains("USB Ethernet") && status.Visible &&
+                        status.Text.Contains("正在探测") && status.Text.Contains("192.0.2.12") &&
+                        status.Text.Contains("192.168.198.50:8090");
+                }, "The selected adapter, source IPv4 and active port probe must be visible beside the maintenance buttons.");
+                release.Set();
+                WaitFor(delegate { return configure.Enabled; }, "The maintenance probe did not complete.");
+                string log = Find<TextBox>(form, "UpgradeOperationLog").Text;
+                foreach (string result in new[] { "沿用现有地址", "192.0.2.12", "192.168.198.50:8090", "已连通" })
+                    if (!status.Text.Contains(result) || !log.Contains(result))
+                        throw new Exception("The reused address and probe result must appear in the maintenance area and log: " + result);
+                if (!log.Contains("USB Ethernet")) throw new Exception("The log omitted the selected maintenance adapter.");
+            }
+            finally { release.Set(); }
+        }
+        Console.WriteLine("PASS maintenance feedback: visible adapter and active probe, reused IPv4 and port result in place and in the log");
+    }
+
+    private static void CheckMaintenanceTemporaryFeedback(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        system.Devices.Add(new MaintenanceFixture.Adapter { Name = "Service Ethernet" });
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-temporary-feedback")))
+        using (ManualResetEventSlim release = new ManualResetEventSlim())
+        {
+            system.BeforeAdd = delegate { release.Wait(5000); };
+            Button configure = Find<Button>(form, "ConfigureMaintenanceIpButton");
+            Label status = Find<Label>(form, "MaintenanceIpStatus");
+            configure.PerformClick();
+            try
+            {
+                WaitFor(delegate
+                {
+                    return !configure.Enabled && status.Text.Contains("正在设置临时地址 192.168.198.51/24");
+                }, "The maintenance IP area must report the temporary IPv4 while Windows is adding it.");
+                release.Set();
+                WaitFor(delegate { return configure.Enabled; }, "The temporary IPv4 probe did not complete.");
+                string log = Find<TextBox>(form, "UpgradeOperationLog").Text;
+                foreach (string result in new[] { "192.168.198.51/24", "无法连接 192.168.198.50:8090", "可一键还原" })
+                    if (!status.Text.Contains(result) || !log.Contains(result))
+                        throw new Exception("The temporary IPv4, failed probe and recovery hint must appear in the maintenance area and log: " + result);
+                if (!Find<Button>(form, "RestoreMaintenanceIpButton").Enabled)
+                    throw new Exception("An unreachable port must leave the temporary IPv4 available for restoration.");
+            }
+            finally { release.Set(); }
+        }
+        Console.WriteLine("PASS temporary IPv4 setting, unreachable endpoint and available restore in maintenance feedback and log");
+    }
+
+    private static void CheckMaintenanceRestoreFeedback(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        MaintenanceFixture.Adapter wired = new MaintenanceFixture.Adapter
+        {
+            Name = "Service Ethernet", Gateways = new[] { "192.0.2.1" },
+            Addresses = new[] { "192.0.2.12/255.255.255.0" }
+        };
+        system.Devices.Add(wired);
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-restore-feedback")))
+        using (ManualResetEventSlim release = new ManualResetEventSlim())
+        {
+            MaintenanceAction(form, false, "可一键还原");
+            wired.Dhcp = true;
+            wired.Addresses = new string[0];
+            wired.Gateways = new[] { "192.0.2.2" };
+            system.BeforeRemove = delegate { release.Wait(5000); };
+            Button restore = Find<Button>(form, "RestoreMaintenanceIpButton");
+            Label status = Find<Label>(form, "MaintenanceIpStatus");
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            int previousLog = log.TextLength;
+            restore.PerformClick();
+            try
+            {
+                WaitFor(delegate { return !restore.Enabled && status.Text.Contains("正在移除临时地址 192.168.198.51"); },
+                    "The maintenance area must show the temporary IPv4 being removed.");
+                release.Set();
+                WaitFor(delegate { return restore.Enabled; }, "Restore must stay available after an original configuration mismatch.");
+                string mismatchLog = log.Text.Substring(previousLog);
+                foreach (string result in new[] { "临时地址 192.168.198.51 已清除", "DHCP 状态", "静态 IPv4 地址", "IPv4 网关", "保留还原记录" })
+                    if (!status.Text.Contains(result) || !mismatchLog.Contains(result))
+                        throw new Exception("Restore must show and log removal, each changed setting and the retained snapshot: " + result);
+                if (TextRenderer.MeasureText(status.Text, status.Font).Width > status.ClientSize.Width)
+                    throw new Exception("The configuration mismatch must fit in the default window beside the maintenance controls.");
+            }
+            finally { release.Set(); }
+
+            wired.Dhcp = false;
+            wired.Addresses = new[] { "192.0.2.12/255.255.255.0" };
+            wired.Gateways = new[] { "192.0.2.1" };
+            previousLog = log.TextLength;
+            MaintenanceAction(form, true, "原静态 IPv4 配置核对通过");
+            if (restore.Enabled || !status.Text.Contains("临时地址 192.168.198.51 已清除") ||
+                !log.Text.Substring(previousLog).Contains("原静态 IPv4 配置核对通过"))
+                throw new Exception("Rechecking the original configuration must show address removal, confirm the result and clear the restore entry.");
+        }
+        Console.WriteLine("PASS restore feedback: temporary IPv4 removal, configuration differences, retained record and successful recheck");
     }
 
     private static void CheckMaintenanceIp(string package, string work)
@@ -2086,7 +2213,7 @@ internal static class LocalUpgradeUiTests
             MaintenanceAction(form, false, "未找到已接线");
             wired.Connected = true;
             wired.ExistingReachable = true;
-            MaintenanceAction(form, false, "沿用当前配置");
+            MaintenanceAction(form, false, "沿用现有地址");
             if (system.LastProbe != wired.Id || restore.Enabled || wired.State != MaintenanceAddressState.Absent)
                 throw new Exception("An already reachable configuration was changed.");
 
@@ -2109,7 +2236,8 @@ internal static class LocalUpgradeUiTests
                 };
                 chooser.Start();
                 MaintenanceAction(form, false, "无法连接 192.168.198.50:8090");
-                if (!selected || !restore.Enabled || system.LastMutation != wired.Id ||
+                if (!selected || !Find<Label>(form, "MaintenanceAdapterStatus").Text.Contains(wired.Name) ||
+                    !restore.Enabled || system.LastMutation != wired.Id ||
                     other.State != MaintenanceAddressState.Absent)
                     throw new Exception("Multiple candidates require deliberate selection and touch only that adapter.");
             }
@@ -2126,15 +2254,17 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("Repeat configuration replaced the original snapshot or changed the maintenance endpoint.");
 
             CheckCompleteTransfer(form, package, work, true, system);
-            if (system.LastTaskAdapter != wired.Id)
-                throw new Exception("The initial maintenance task did not use the selected adapter.");
+            IPAddress temporarySource = IPAddress.Parse("192.168.198.51");
+            if (system.LastTaskAdapter != wired.Id || !temporarySource.Equals(system.LastTaskSource))
+                throw new Exception("The initial maintenance task did not use the selected adapter and source IPv4.");
 
             system.Peer = null;
             wired.Connected = false;
             other.Connected = true;
             other.ExistingReachable = true;
-            MaintenanceAction(form, false, "沿用当前配置");
+            MaintenanceAction(form, false, "沿用现有地址");
             system.LastTaskAdapter = Guid.Empty;
+            system.LastTaskSource = null;
             Find<Button>(form, "ContinueUpgradeButton").PerformClick();
             Button endWait = Find<Button>(form, "EndUpgradeWaitButton");
             WaitFor(delegate
@@ -2142,14 +2272,14 @@ internal static class LocalUpgradeUiTests
                 return endWait.Enabled && endWait.Visible &&
                     Find<Label>(form, "UpgradeStatus").Text.Contains("等待重新查询");
             }, "A disconnected original adapter did not enter retryable observation.");
-            if (system.LastTaskAdapter != wired.Id)
-                throw new Exception("A later adapter selection redirected the original maintenance task.");
+            if (system.LastTaskAdapter != wired.Id || !temporarySource.Equals(system.LastTaskSource))
+                throw new Exception("A later adapter selection changed the original maintenance task's adapter or source IPv4.");
             endWait.PerformClick();
             WaitFor(delegate { return restore.Enabled; }, "Ending the pinned wait did not release restore.");
             wired.Connected = true;
             other.Connected = false;
 
-            MaintenanceAction(form, true, "已还原原 DHCP 配置");
+            MaintenanceAction(form, true, "原 DHCP 配置核对通过");
             if (restore.Enabled || Directory.GetFiles(snapshots).Length != 0 || !wired.Dhcp ||
                 wired.Gateways[0] != "192.0.2.2" || wired.Dns != "203.0.113.11")
                 throw new Exception("DHCP restoration must preserve lease changes and DNS, then clear the snapshot.");
@@ -2161,8 +2291,8 @@ internal static class LocalUpgradeUiTests
             other.State = MaintenanceAddressState.Absent;
 
             wired.Duplicate = true;
-            MaintenanceAction(form, false, "冲突");
-            MaintenanceAction(form, true, "已还原原 DHCP 配置");
+            MaintenanceAction(form, false, "维护地址 192.168.198.51 冲突");
+            MaintenanceAction(form, true, "原 DHCP 配置核对通过");
             wired.Duplicate = false;
 
             wired.Dhcp = false;
@@ -2186,7 +2316,7 @@ internal static class LocalUpgradeUiTests
             if (wired.State != MaintenanceAddressState.Preferred || Directory.GetFiles(snapshots).Length != 1)
                 throw new Exception("Restore removed or took ownership of an externally replaced address.");
             wired.State = MaintenanceAddressState.Absent;
-            MaintenanceAction(reopened, true, "已还原原静态 IPv4 配置");
+            MaintenanceAction(reopened, true, "原静态 IPv4 配置核对通过");
             if (wired.State != MaintenanceAddressState.Absent || wired.Dhcp || wired.Addresses.Length != 2 ||
                 wired.Gateways[0] != "192.0.2.2" || Directory.GetFiles(snapshots).Length != 0)
                 throw new Exception("Original static configuration was not verified after the same adapter reconnected.");
@@ -2208,6 +2338,13 @@ internal static class LocalUpgradeUiTests
             {
                 CheckUpgradeLogLayout();
                 if (args.Length > 1 && args[1] == "upgrade-log-layout") return 0;
+            }
+            if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip-feedback")
+            {
+                CheckMaintenanceFeedback(work);
+                CheckMaintenanceTemporaryFeedback(work);
+                CheckMaintenanceRestoreFeedback(work);
+                if (args.Length > 1 && args[1] == "maintenance-ip-feedback") return 0;
             }
             if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip")
             {
