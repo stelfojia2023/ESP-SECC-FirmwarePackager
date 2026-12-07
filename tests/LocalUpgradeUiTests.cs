@@ -869,8 +869,11 @@ internal static class LocalUpgradeUiTests
         {
             form.Size = form.MinimumSize; Application.DoEvents();
             StartTestUpgrade(form, candidate, port);
-            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("等待安装"); },
-                "The long-version task did not reach observation.");
+            WaitFor(delegate
+            {
+                string status = Find<Label>(form, "UpgradeStatus").Text;
+                return status.Contains("等待安装") && status.Contains("当前版本与目标一致");
+            }, "The long-version task did not report the running version while waiting for installation.");
             TextBox info = Find<TextBox>(form, "UpgradePackageInfo");
             if (!info.WordWrap || (info.ScrollBars & ScrollBars.Vertical) == 0)
                 throw new Exception("Long version details must wrap and provide a visible vertical scroll path.");
@@ -878,7 +881,7 @@ internal static class LocalUpgradeUiTests
             System.Drawing.Point end = info.GetPositionFromCharIndex(info.TextLength - 1);
             if (!info.ClientRectangle.Contains(end))
                 throw new Exception("The end of long version details must be reachable at the minimum window size.");
-            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("任务已结束"); },
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("版本核对通过"); },
                 "The long-version task did not finish.");
             if (!peer.Join(3000) || failure != null) throw new Exception("Long-version simulation failed: " + failure);
         }
@@ -924,10 +927,11 @@ internal static class LocalUpgradeUiTests
             string first = Find<TextBox>(form, "UpgradePackageInfo").Text;
             if (!first.Contains("不可用") || !first.Contains("不支持查询"))
                 throw new Exception("Unavailable and unsupported targets were not distinguished.");
-            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("版本待核对"); },
-                "A partial mismatch must continue waiting.");
-            if (!Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15"))
-                throw new Exception("The mismatching target version was not displayed.");
+            WaitFor(delegate
+            {
+                return Find<Label>(form, "UpgradeStatus").Text.Contains("版本待核对") &&
+                    Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15");
+            }, "A partial mismatch must remain visible while waiting.");
             WaitFor(delegate
             {
                 string state = Find<Label>(form, "UpgradeStatus").Text;

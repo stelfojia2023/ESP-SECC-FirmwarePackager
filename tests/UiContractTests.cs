@@ -681,9 +681,11 @@ internal static class UiContractTests
             Assert(line.Visible && progressBand.Contains(lineBounds) && lineBounds.Left >= previousLineEnd &&
                 lineBounds.Width > 0 && lineBounds.Height > 0 && lineBounds.Bottom <= stepBounds.Top,
                 "upgrade stage line is separate and above the title: " + stageTitles[i]);
+            Size preferred = step.PreferredSize;
+            int lineCenter = lineBounds.Left + lineBounds.Width / 2;
             Assert(step.Visible && step.Text == stageTitles[i] && progressBand.Contains(stepBounds) &&
-                TextRenderer.MeasureText(step.Text, step.Font).Width <= step.Width &&
-                TextRenderer.MeasureText(step.Text, step.Font).Height <= step.Height, "upgrade stage title fits: " + step.Text);
+                stepBounds.Left <= lineCenter && stepBounds.Right > lineCenter &&
+                preferred.Width <= step.Width && preferred.Height <= step.Height, "upgrade stage title fits: " + step.Text);
             previousLineEnd = lineBounds.Right;
         }
         Assert(readVersions.Visible && readVersions.Enabled && readVersions.Text == "读取版本",
