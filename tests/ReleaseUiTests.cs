@@ -646,10 +646,20 @@ internal static class ReleaseUiTests
                     child.Text == "平台地址" || child.Text.Contains("运营平台升级接口尚未接入"))
                     throw new Exception("The direct local upgrade page contains an obsolete mode selector or platform form.");
             Node timeout = Button(root, "超时设置", 0);
-            Node deviceIp = EditInRow(root, timeout, 0), devicePort = EditInRow(root, timeout, 1);
+            IntPtr settingsLayout = GetParent(GetParent(timeout.Handle));
+            List<Node> deviceInputs = new List<Node>();
+            foreach (Node child in Children(root))
+                if (IsClass(child, "EDIT") && GetParent(GetParent(child.Handle)) == settingsLayout &&
+                    IsWindowVisible(child.Handle))
+                    deviceInputs.Add(child);
+            deviceInputs.Sort(delegate(Node left, Node right) { return left.Bounds.Top.CompareTo(right.Bounds.Top); });
+            if (deviceInputs.Count != 2)
+                throw new Exception("The upgrade connection settings must include two visible inputs.");
+            Node deviceIp = deviceInputs[0], devicePort = deviceInputs[1];
             if (deviceIp.Text != "192.168.198.50" || devicePort.Text != "8090" ||
+                deviceIp.Bounds.Left != devicePort.Bounds.Left || deviceIp.Bounds.Bottom > devicePort.Bounds.Top ||
                 !IsWindowEnabled(deviceIp.Handle) || !IsWindowEnabled(devicePort.Handle))
-                throw new Exception("Direct upgrade entry does not show editable device IP and port.");
+                throw new Exception("Direct upgrade entry does not show vertically aligned, editable device IP and port.");
             Click(timeout.Handle);
             IntPtr timeoutDialog = IntPtr.Zero;
             WaitUntil(delegate { timeoutDialog = Dialog(id, "本地升级超时设置"); return timeoutDialog != IntPtr.Zero; },
@@ -665,8 +675,8 @@ internal static class ReleaseUiTests
                 Click(upgradeBrowse.Handle);
                 ChooseFile(id, "选择升级 BIN", previous);
                 WaitUntil(delegate { return Describe(upgradePath.Handle).Text == previous; }, "Manual upgrade file was not selected.");
-                WaitUntil(delegate { return ContainsText(root, "ESP32"); }, "Manual package validation did not finish.");
-                if (!ContainsText(root, "ESP32")) throw new Exception("Manually selected package content was not displayed.");
+                WaitUntil(delegate { return ContainsText(root, "已选择升级文件：" + Path.GetFileName(previous)); },
+                    "The upgrade log did not confirm validation of the selected package.");
             }
             Click(Button(root, "固件打包", 0).Handle);
             WaitUntil(delegate { return IsWindowVisible(Button(root, "包生成", 0).Handle); }, "Packaging page did not return.");
