@@ -10,16 +10,11 @@ using System.Windows.Forms;
 
 namespace SeccFirmwarePackager
 {
-    // Local upgrade uses LUP1; the remote platform remains a separate placeholder.
     internal sealed class UpgradePage : TableLayoutPanel
     {
         private readonly TextBox packagePath = new TextBox();
         private readonly TextBox packageInfo = new TextBox();
         private readonly Label dragHint = new Label();
-        private readonly Button localMode = new RaisedButton();
-        private readonly Button remoteMode = new RaisedButton();
-        private readonly Panel localSettings = new Panel();
-        private readonly Panel remoteSettings = new Panel();
         private readonly Label status = new Label();
         private readonly TableLayoutPanel transferStatus = CreateLayout(2);
         private readonly ProgressBar transferProgress = new ProgressBar();
@@ -42,11 +37,10 @@ namespace SeccFirmwarePackager
         private readonly FlowLayoutPanel localActions = new FlowLayoutPanel();
         private readonly Button browse = new RaisedButton();
         private readonly Button timeoutSettings = new RaisedButton();
-        private readonly TextBox localIp = NewInput("LocalDeviceIp", "填写设备 IP 地址", false);
-        private readonly TextBox localPort = NewInput("LocalDevicePort", "填写端口", false);
+        private readonly TextBox localIp = NewInput("LocalDeviceIp", "填写设备 IP 地址");
+        private readonly TextBox localPort = NewInput("LocalDevicePort", "填写端口");
         private readonly ToolTip tooltips = new ToolTip();
         private readonly TableLayoutPanel packageBody;
-        private readonly TableLayoutPanel settingsBody;
         private readonly TableLayoutPanel resultBody;
         private readonly TableLayoutPanel upgradeActions = new TableLayoutPanel();
         private readonly TableLayoutPanel upgradeStages = CreateLayout(1);
@@ -55,14 +49,11 @@ namespace SeccFirmwarePackager
         private UpgradeStage completedStages;
         private bool upgradeInProgress;
         private bool showingTransferProgress;
-        private bool remote;
         private bool candidateValid;
         private int selectionRevision;
         private bool busy;
         private bool transferActive;
         private string pendingGeneratedPath;
-        private string localStatusText = "准备本地升级。";
-        private bool localStatusError;
         private string lastObservedStatus;
         private int connectTimeoutMs = 5000;
         private int blockTimeoutMs = 10000;
@@ -106,14 +97,14 @@ namespace SeccFirmwarePackager
         public UpgradePage(MaintenanceNetwork maintenanceNetwork)
         {
             this.maintenanceNetwork = maintenanceNetwork;
-            Name = "UpgradePage"; Dock = DockStyle.Top; AutoSize = true; BackColor = UiColors.Canvas;
+            Name = "UpgradePage"; Dock = DockStyle.Fill; BackColor = UiColors.Canvas;
             Padding = new Padding(18, 4, 18, 14); Margin = Padding.Empty;
             ColumnCount = 1; RowCount = 4;
             ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 142));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 94));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 166));
+            RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             SectionCard packageCard = Card("UpgradePackageCard");
             packageBody = CreateLayout(3);
@@ -174,29 +165,12 @@ namespace SeccFirmwarePackager
             packageCard.Controls.Add(packageBody); Controls.Add(packageCard, 0, 0);
 
             SectionCard settingsCard = Card("UpgradeSettingsCard");
-            settingsBody = CreateLayout(2);
-            settingsBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            settingsBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            FlowLayoutPanel modes = new FlowLayoutPanel { Name = "UpgradeModes", Dock = DockStyle.Fill, Margin = Padding.Empty,
-                Padding = Padding.Empty, WrapContents = false, BackColor = Color.Transparent };
-            PrepareMode(localMode, "LocalUpgradeMode", "本地升级");
-            PrepareMode(remoteMode, "RemoteUpgradeMode", "远程升级");
-            localMode.Click += delegate { if (remote) SetMode(false); };
-            remoteMode.Click += delegate { if (!remote) SetMode(true); };
-            modes.Controls.Add(localMode); modes.Controls.Add(remoteMode); settingsBody.Controls.Add(modes, 0, 0);
-            localSettings.Name = "LocalUpgradeSettings"; localSettings.Dock = DockStyle.Fill; localSettings.BackColor = Color.Transparent;
-            remoteSettings.Name = "RemoteUpgradeSettings"; remoteSettings.Dock = DockStyle.Fill; remoteSettings.BackColor = Color.Transparent;
-            localSettings.Controls.Add(BuildLocalSettings());
-            remoteSettings.Controls.Add(BuildRemoteSettings());
-            Panel modeHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = Padding.Empty };
-            modeHost.Controls.Add(remoteSettings); modeHost.Controls.Add(localSettings);
-            settingsBody.Controls.Add(modeHost, 0, 1);
-            settingsCard.Controls.Add(settingsBody); Controls.Add(settingsCard, 0, 1);
+            settingsCard.Controls.Add(BuildLocalSettings()); Controls.Add(settingsCard, 0, 1);
 
             SectionCard resultCard = Card("UpgradeResultCard");
             resultBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Margin = Padding.Empty, BackColor = Color.Transparent };
-            resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
-            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 372));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
             resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
             resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -221,7 +195,7 @@ namespace SeccFirmwarePackager
             upgradeActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
             upgradeActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             upgradeActions.Controls.Add(start, 0, 0);
-            PrepareMode(stopUpgrade, "StopUpgradeButton", "停止升级");
+            PrepareSecondaryButton(stopUpgrade, "StopUpgradeButton", "停止升级");
             stopUpgrade.Size = start.Size; stopUpgrade.Margin = start.Margin;
             stopUpgrade.Anchor = start.Anchor; stopUpgrade.Enabled = false;
             upgradeActions.Controls.Add(stopUpgrade, 1, 0);
@@ -253,10 +227,10 @@ namespace SeccFirmwarePackager
             Style(continueButton, false); continueButton.Click += ContinueClicked;
             resultBody.Controls.Add(continueButton, 1, 2);
             localActions.Dock = DockStyle.Fill; localActions.Margin = Padding.Empty; localActions.WrapContents = false;
-            PrepareMode(readVersions, "ReadFirmwareVersionsButton", "读取固件版本");
+            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取固件版本");
             readVersions.Size = new Size(180, 40); readVersions.Click += ReadFirmwareVersionsClicked;
             localActions.Controls.Add(readVersions);
-            PrepareMode(endWait, "EndUpgradeWaitButton", "结束等待");
+            PrepareSecondaryButton(endWait, "EndUpgradeWaitButton", "结束等待");
             endWait.Size = new Size(180, 40); endWait.Click += EndWaitClicked;
             tooltips.SetToolTip(endWait, "结束工具查询，设备可继续安装");
             localActions.Controls.Add(endWait);
@@ -273,7 +247,8 @@ namespace SeccFirmwarePackager
             operationLog.ForeColor = UiColors.Ink;
             logBody.Controls.Add(operationLog, 0, 1);
             logCard.Controls.Add(logBody); Controls.Add(logCard, 0, 3);
-            SetMode(false);
+            SetLocalStatus("准备本地升级。", false);
+            UpdateStart();
         }
 
         private static SectionCard Card(string name)
@@ -305,17 +280,15 @@ namespace SeccFirmwarePackager
             button.ForeColor = UiColors.Ink; button.Cursor = Cursors.Hand;
         }
 
-        private static void PrepareMode(Button button, string name, string text)
+        private static void PrepareSecondaryButton(Button button, string name, string text)
         {
             button.Name = name; button.Text = text; button.AccessibleName = text;
             button.Size = new Size(140, 32); button.Margin = new Padding(0, 2, 8, 2); Style(button, false);
         }
 
-        private static TextBox NewInput(string name, string hint, bool password)
+        private static TextBox NewInput(string name, string hint)
         {
-            TextBox input = new PlaceholderTextBox { Name = name, PlaceholderText = hint, AccessibleName = name };
-            input.UseSystemPasswordChar = password;
-            return input;
+            return new PlaceholderTextBox { Name = name, PlaceholderText = hint, AccessibleName = name };
         }
 
         private TableLayoutPanel BuildLocalSettings()
@@ -346,8 +319,8 @@ namespace SeccFirmwarePackager
             };
             layout.Controls.Add(timeoutSettings, 4, 0);
             FlowLayoutPanel networkActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
-            PrepareMode(configureIp, "ConfigureMaintenanceIpButton", "一键配 IP");
-            PrepareMode(restoreIp, "RestoreMaintenanceIpButton", "一键还原");
+            PrepareSecondaryButton(configureIp, "ConfigureMaintenanceIpButton", "一键配 IP");
+            PrepareSecondaryButton(restoreIp, "RestoreMaintenanceIpButton", "一键还原");
             configureIp.Size = restoreIp.Size = new Size(124, 30);
             configureIp.Click += delegate { ChangeMaintenanceIp(false); };
             restoreIp.Click += delegate { ChangeMaintenanceIp(true); };
@@ -358,77 +331,21 @@ namespace SeccFirmwarePackager
             return layout;
         }
 
-        private static TableLayoutPanel BuildRemoteSettings()
-        {
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 3, Margin = Padding.Empty, BackColor = Color.Transparent };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            for (int i = 0; i < 3; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            layout.Controls.Add(FieldLabel("平台地址"), 0, 0);
-            Control endpoint = new SoftField(NewInput("RemotePlatformAddress", "运营平台接口地址", false), false) { Dock = DockStyle.Fill };
-            layout.Controls.Add(endpoint, 1, 0); layout.SetColumnSpan(endpoint, 3);
-            layout.Controls.Add(FieldLabel("CPID"), 0, 1);
-            Control cpid = new SoftField(NewInput("RemoteCpid", "填写设备 CPID", false), false) { Dock = DockStyle.Fill };
-            layout.Controls.Add(cpid, 1, 1); layout.SetColumnSpan(cpid, 3);
-            layout.Controls.Add(FieldLabel("账号"), 0, 2);
-            layout.Controls.Add(new SoftField(NewInput("RemoteAccount", "按平台要求填写", false), false) { Dock = DockStyle.Fill }, 1, 2);
-            layout.Controls.Add(FieldLabel("密码"), 2, 2);
-            layout.Controls.Add(new SoftField(NewInput("RemotePassword", "按平台要求填写", true), false) { Dock = DockStyle.Fill }, 3, 2);
-            return layout;
-        }
-
-        private void SetMode(bool remote)
-        {
-            SuspendLayout();
-            settingsBody.SuspendLayout();
-            resultBody.SuspendLayout();
-            upgradeActions.SuspendLayout();
-            try
-            {
-                this.remote = remote;
-                localSettings.Visible = !remote; remoteSettings.Visible = remote;
-                localActions.Visible = !remote;
-                stopUpgrade.Visible = !remote;
-                stopHint.Visible = !remote;
-                resultBody.ColumnStyles[1].Width = remote ? 186 : 372;
-                resultBody.RowStyles[0].Height = remote ? 48 : 64;
-                upgradeActions.ColumnStyles[1].Width = remote ? 0 : 186;
-                UpdateTransferProgressVisibility();
-                logCard.Visible = !remote;
-                RowStyles[3].Height = remote ? 0 : 142;
-                localMode.BackColor = remote ? UiColors.ButtonSecondary : UiColors.ButtonPrimary;
-                remoteMode.BackColor = remote ? UiColors.ButtonPrimary : UiColors.ButtonSecondary;
-                settingsBody.RowStyles[1].Height = remote ? 96 : 68;
-                RowStyles[1].Height = remote ? 160 : 132;
-                status.Text = remote ? "运营平台升级接口尚未接入。" : localStatusText;
-                status.ForeColor = !remote && localStatusError ? UiColors.Error : UiColors.Muted;
-                tooltips.SetToolTip(status, status.Text);
-                UpdateStart();
-            }
-            finally
-            {
-                upgradeActions.ResumeLayout();
-                resultBody.ResumeLayout();
-                settingsBody.ResumeLayout();
-                ResumeLayout();
-            }
-        }
-
         private void UpdateStart()
         {
-            start.Text = upgradeInProgress && !remote ? "升级处理中…" : "开始升级";
-            start.Enabled = !remote && candidateValid && !busy;
-            readVersions.Enabled = !remote && !busy;
-            configureIp.Enabled = !remote && !busy;
-            restoreIp.Enabled = !remote && !busy && maintenanceNetwork.HasSnapshots;
-            endWait.Visible = !remote && observationCancellation != null;
-            endWait.Enabled = !remote && observationCancellation != null && !observationCancellation.IsCancellationRequested;
+            start.Text = upgradeInProgress ? "升级处理中…" : "开始升级";
+            start.Enabled = candidateValid && !busy;
+            readVersions.Enabled = !busy;
+            configureIp.Enabled = !busy;
+            restoreIp.Enabled = !busy && maintenanceNetwork.HasSnapshots;
+            endWait.Visible = observationCancellation != null;
+            endWait.Enabled = observationCancellation != null && !observationCancellation.IsCancellationRequested;
             UpdateResumeLayout();
         }
 
         private void ChangeMaintenanceIp(bool restoring)
         {
-            if (busy || remote) return;
+            if (busy) return;
             busy = true;
             UpdateStart();
             ThreadPool.QueueUserWorkItem(delegate
@@ -525,16 +442,13 @@ namespace SeccFirmwarePackager
         private void UpdateResumeLayout()
         {
             if (resultBody == null) return;
-            bool show = !remote && lastTask != null &&
+            bool show = lastTask != null &&
                 (canResume || selectionRevision != lastTask.CandidateRevision);
             lastTaskLabel.Visible = show;
             continueButton.Visible = show && canResume;
             continueButton.Enabled = show && canResume && !busy;
-            upgradeStages.Visible = !remote;
-            resultBody.RowStyles[1].Height = remote ? 0 : 30;
             resultBody.RowStyles[2].Height = show ? 48 : 0;
-            resultBody.RowStyles[3].Height = remote ? 0 : 48;
-            RowStyles[2].Height = (show ? 120 : 72) + (remote ? 0 : 94);
+            RowStyles[2].Height = show ? 214 : 166;
             if (show)
             {
                 lastTaskLabel.Text = (canResume ? "可继续等待：" : "最近任务：") + lastTask.Endpoint +
@@ -685,19 +599,14 @@ namespace SeccFirmwarePackager
 
         private void SetLocalStatus(string message, bool error)
         {
-            localStatusText = message;
-            localStatusError = error;
-            if (!remote)
-            {
-                status.ForeColor = error ? UiColors.Error : UiColors.Muted;
-                status.Text = message;
-                tooltips.SetToolTip(status, message);
-            }
+            status.ForeColor = error ? UiColors.Error : UiColors.Muted;
+            status.Text = message;
+            tooltips.SetToolTip(status, message);
         }
 
         private void UpdateTransferProgressVisibility()
         {
-            bool show = showingTransferProgress && !remote;
+            bool show = showingTransferProgress;
             transferStatus.RowStyles[1].Height = show ? 16 : 0;
             transferProgress.Visible = show;
         }
@@ -747,7 +656,7 @@ namespace SeccFirmwarePackager
 
         private void ReadFirmwareVersionsClicked(object sender, EventArgs e)
         {
-            if (busy || remote) return;
+            if (busy) return;
             IPAddress address;
             int port;
             if (!IPAddress.TryParse(localIp.Text.Trim(), out address) ||
@@ -1019,7 +928,7 @@ namespace SeccFirmwarePackager
 
         private void ContinueClicked(object sender, EventArgs e)
         {
-            if (busy || remote || !canResume || lastTask == null) return;
+            if (busy || !canResume || lastTask == null) return;
             ObservedTask observed = lastTask;
             if (!TryLeaseAdapter(observed.Binding)) return;
             int queryTimeout = connectTimeoutMs, waitTimeout = waitTimeoutMs;
@@ -1044,7 +953,7 @@ namespace SeccFirmwarePackager
 
         private void StartClicked(object sender, EventArgs e)
         {
-            if (busy || remote || !candidateValid) return;
+            if (busy || !candidateValid) return;
             IPAddress address;
             int port;
             if (!IPAddress.TryParse(localIp.Text.Trim(), out address) ||

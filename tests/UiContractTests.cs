@@ -551,23 +551,31 @@ internal static class UiContractTests
     }
     private static void CheckPageSwitch(Form form, string tab, Control outgoing, Control incoming)
     {
-        int windowResizes = 0;
+        Rectangle bounds = form.Bounds;
+        Rectangle restoreBounds = form.RestoreBounds;
+        FormWindowState state = form.WindowState;
+        Size minimum = form.MinimumSize;
+        int windowBoundsChanges = 0;
         int visibleOutgoingResizes = 0;
-        EventHandler windowResize = delegate { windowResizes++; };
+        EventHandler windowChange = delegate { windowBoundsChanges++; };
         EventHandler outgoingResize = delegate { if (outgoing.Visible) visibleOutgoingResizes++; };
-        form.Resize += windowResize;
+        form.LocationChanged += windowChange;
+        form.Resize += windowChange;
         outgoing.Resize += outgoingResize;
         try
         {
             ((Button)Find(form, tab)).PerformClick(); Application.DoEvents();
             Assert(incoming.Visible && !outgoing.Visible, tab + " displays the selected page");
             Assert(visibleOutgoingResizes == 0, tab + " does not resize the outgoing page while it is visible");
-            Assert(windowResizes <= 1, tab + " reaches its final window size in one resize");
+            Assert(form.Bounds == bounds && form.RestoreBounds == restoreBounds && form.WindowState == state &&
+                form.MinimumSize == minimum && windowBoundsChanges == 0,
+                tab + " keeps window position, bounds, state and minimum size: " + bounds + " -> " + form.Bounds);
         }
         finally
         {
             outgoing.Resize -= outgoingResize;
-            form.Resize -= windowResize;
+            form.Resize -= windowChange;
+            form.LocationChanged -= windowChange;
         }
     }
 
@@ -575,25 +583,53 @@ internal static class UiContractTests
     {
         Control pack = Find(form, "ContentScroll");
         Control upgrade = Find(form, "UpgradeScroll");
-        CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
-
-        Control host = Find(form, "PageHost");
-        int layouts = 0;
-        LayoutEventHandler layout = delegate { layouts++; };
-        host.Layout += layout;
+        Rectangle startupBounds = form.Bounds;
+        Rectangle adjustedBounds = new Rectangle(startupBounds.X + 24, startupBounds.Y + 12,
+            startupBounds.Width + 60, startupBounds.Height + 72);
         try
         {
-            ((Button)Find(form, "RemoteUpgradeMode")).PerformClick(); Application.DoEvents();
-            Assert(layouts <= 1 && Find(form, "RemoteUpgradeSettings").Visible, "remote mode settles in one page layout");
-            layouts = 0;
-            ((Button)Find(form, "LocalUpgradeMode")).PerformClick(); Application.DoEvents();
-            Assert(layouts <= 1 && Find(form, "LocalUpgradeSettings").Visible, "local mode settles in one page layout");
+            CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
+            CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+            form.Bounds = adjustedBounds; Application.DoEvents();
+            CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
+            CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+            form.WindowState = FormWindowState.Maximized; Application.DoEvents();
+            CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
+            CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+            form.WindowState = FormWindowState.Normal; Application.DoEvents();
+            Assert(form.Bounds == adjustedBounds, "restoring the window returns to the user's position and size");
+            CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
+            CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+            Console.WriteLine("PASS default, adjusted, maximized and restored window bounds stay fixed in both directions");
         }
-        finally { host.Layout -= layout; }
+        finally
+        {
+            form.WindowState = FormWindowState.Normal;
+            form.Bounds = startupBounds;
+        }
+    }
 
-        CheckPageSwitch(form, "PackPageTab", upgrade, pack);
-        CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
-        CheckPageSwitch(form, "PackPageTab", upgrade, pack);
+    private static void CheckDirectLocalUpgrade(Form form)
+    {
+        Control page = Find(form, "UpgradePage");
+        foreach (string name in new[] { "UpgradeModes", "LocalUpgradeMode", "RemoteUpgradeMode", "RemoteUpgradeSettings",
+            "RemotePlatformAddress", "RemoteCpid", "RemoteAccount", "RemotePassword" })
+            Assert(page.Controls.Find(name, true).Length == 0, "the local upgrade page has no mode selector or platform form: " + name);
+
+        foreach (string name in new[] { "LocalDeviceIp", "LocalDevicePort", "UpgradeTimeoutSettings",
+            "UpgradeBrowsePackage", "ConfigureMaintenanceIpButton" })
+        {
+            Control control = Find(page, name);
+            Assert(control.Visible && control.Enabled &&
+                page.RectangleToScreen(page.ClientRectangle).Contains(control.RectangleToScreen(control.ClientRectangle)),
+                "entering device upgrade directly exposes " + name);
+        }
+        Control settings = Find(page, "UpgradeSettingsCard");
+        Control ip = Find(page, "LocalDeviceIp");
+        using (Graphics graphics = form.CreateGraphics())
+            Assert(ip.PointToScreen(Point.Empty).Y - settings.PointToScreen(Point.Empty).Y <= 24 * graphics.DpiY / 96,
+                "device connection settings start at the top of the card with no mode row");
+        Console.WriteLine("PASS device upgrade opens editable local connection settings and actions without a mode selector");
     }
 
     private static void TestUpgradePage(Form form, string work, string package)
@@ -614,8 +650,8 @@ internal static class UiContractTests
         Rectangle nav = Find(form, "UpgradePageTab").RectangleToScreen(Find(form, "UpgradePageTab").ClientRectangle);
         Rectangle card = Find(form, "UpgradePackageCard").RectangleToScreen(Find(form, "UpgradePackageCard").ClientRectangle);
         Assert(card.Top >= nav.Bottom && card.Top - nav.Bottom <= 12, "upgrade content sits close to the navigation");
-        Assert(form.Width <= 1000 && form.Height <= 560, "upgrade page uses a compact default window");
-        Assert(Find(form, "LocalUpgradeSettings").Visible && !Find(form, "RemoteUpgradeSettings").Visible, "local settings selected initially");
+        Assert(form.Size == packageWindow, "upgrade page keeps the packaging window size");
+        CheckDirectLocalUpgrade(form);
         Assert(Find(form, "StartUpgradeButton").Enabled && Find(form, "UpgradeStatus").Text.Contains("准备本地升级"),
             "a valid package enables the local upgrade action");
         Control stop = Find(form, "StopUpgradeButton");
@@ -643,24 +679,6 @@ internal static class UiContractTests
         TextBox localPort = (TextBox)Find(form, "LocalDevicePort");
         Assert(localIp.Text == "192.168.198.50" && localPort.Text == "8090", "local device defaults are populated");
         localIp.Text = "192.0.2.10"; localPort.Text = "12345";
-        ((Button)Find(form, "RemoteUpgradeMode")).PerformClick(); Application.DoEvents();
-        Assert(Find(form, "RemoteUpgradeSettings").Visible && !Find(form, "LocalUpgradeSettings").Visible, "remote settings replace local settings");
-        Assert(Find(form, "UpgradeStatus").Text.Contains("平台") && !Find(form, "StartUpgradeButton").Enabled, "remote API is not faked");
-        Assert(!stop.Visible && !stop.Enabled && !stopHint.Visible && !readVersions.Visible && !stages.Visible,
-            "local stop, version-read and stage controls do not appear in remote mode");
-        TextBox endpoint = (TextBox)Find(form, "RemotePlatformAddress");
-        TextBox cpid = (TextBox)Find(form, "RemoteCpid");
-        TextBox password = (TextBox)Find(form, "RemotePassword");
-        endpoint.Text = "https://example.invalid/api"; cpid.Text = "TEST-CPID-001"; password.Text = "synthetic-only";
-        Assert(password.UseSystemPasswordChar, "remote platform password is masked");
-        ((Button)Find(form, "LocalUpgradeMode")).PerformClick(); Application.DoEvents();
-        Assert(localIp.Text == "192.0.2.10" && localPort.Text == "12345", "local settings survive mode change");
-        Assert(stop.Visible && !stop.Enabled && readVersions.Visible && readVersions.Enabled && Find(form, "StartUpgradeButton").Enabled,
-            "switching back preserves enabled start and read actions while stop remains disabled");
-        ((Button)Find(form, "RemoteUpgradeMode")).PerformClick(); Application.DoEvents();
-        Assert(endpoint.Text == "https://example.invalid/api" && cpid.Text == "TEST-CPID-001" && password.Text == "synthetic-only",
-            "remote settings survive mode change");
-
         MethodInfo select = page.GetType().GetMethod("SelectPackage", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert(select != null, "upgrade package selection exists");
         string alternate = Path.Combine(work, "alternate-upgrade.bin");
@@ -682,29 +700,29 @@ internal static class UiContractTests
         WaitFor(delegate { return info.Text.Contains("M4"); }, "valid package validation completes");
         Assert(file.Text == package && info.Text.Contains("M4"), "valid package can be selected again");
 
-        foreach (string name in new[] { "PackPageTab", "UpgradePageTab", "LocalUpgradeMode", "RemoteUpgradeMode", "StartUpgradeButton" })
+        foreach (string name in new[] { "PackPageTab", "UpgradePageTab", "StartUpgradeButton" })
         {
             Control c = Find(form, name);
             Size caption = TextRenderer.MeasureText(c.Text, c.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
             Assert(c.ClientSize.Width >= caption.Width + 12 && c.ClientSize.Height >= caption.Height + 4, "upgrade caption fits " + name);
         }
-        Size remoteStartSize = Find(form, "StartUpgradeButton").Size;
-        Assert(remoteStartSize == mainActionSize, "remote upgrade action shares main button size: " + remoteStartSize + " vs " + mainActionSize);
         form.Size = form.MinimumSize; form.PerformLayout(); Application.DoEvents();
+        Size adjustedWindow = form.Size;
         Panel scroll = (Panel)Find(form, "UpgradeScroll");
         Control start = Find(form, "StartUpgradeButton");
         scroll.ScrollControlIntoView(start); Application.DoEvents();
         Assert(scroll.RectangleToScreen(scroll.ClientRectangle).Contains(start.RectangleToScreen(start.ClientRectangle)), "upgrade action is reachable at minimum size");
         Assert(info.ClientSize.Height >= info.Font.Height, "upgrade package information is not clipped");
         using (Bitmap image = new Bitmap(form.Width, form.Height))
-        { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(work, "upgrade-remote-render.png")); }
+        { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(work, "upgrade-local-render.png")); }
         ((Button)Find(form, "PackPageTab")).PerformClick(); Application.DoEvents();
-        Assert(form.Size == packageWindow && Find(form, "ContentScroll").Visible && !page.Visible, "packaging window size and page restored");
+        Assert(form.Size == adjustedWindow && Find(form, "ContentScroll").Visible && !page.Visible, "packaging page keeps the window size set on the upgrade page");
         Assert(Find(form, "OutputPath").Text == oldOutput && Find(form, "FtpFilePath").Text == oldFtpFile, "page switching retains packaging and FTP choices");
         ((Button)Find(form, "UpgradePageTab")).PerformClick(); Application.DoEvents();
-        Assert(Find(form, "RemoteUpgradeSettings").Visible && cpid.Text == "TEST-CPID-001" && file.Text == package,
-            "upgrade page retains mode, package, and configuration");
+        Assert(page.Visible && file.Text == package && localIp.Text == "192.0.2.10" && localPort.Text == "12345",
+            "upgrade page retains the selected package and connection settings");
         ((Button)Find(form, "PackPageTab")).PerformClick(); Application.DoEvents();
+        form.Size = packageWindow;
     }
 
     private static void TestResultHistory(Assembly app)

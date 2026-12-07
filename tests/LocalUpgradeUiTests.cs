@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.IO;
 using System.Net;
@@ -17,6 +18,9 @@ internal static class LocalUpgradeUiTests
     private static int versionConfirmationCount;
     private static int rejectNextVersionConfirmation;
     private static string versionConfirmationText;
+    private const uint EM_GETRECT = 0x00B2, EM_GETFIRSTVISIBLELINE = 0x00CE;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EditRect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string className, string title);
     [DllImport("user32.dll")]
@@ -25,6 +29,8 @@ internal static class LocalUpgradeUiTests
     private static extern IntPtr GetDlgItem(IntPtr hwnd, int item);
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr GetEditRect(IntPtr hwnd, uint message, IntPtr wParam, out EditRect rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int maxCount);
 
@@ -200,6 +206,67 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("The read-only command was not the sole request: " + failure);
         }
         finally { server.Stop(); ip.Text = oldIp; portBox.Text = oldPort; }
+    }
+
+    private static int VisibleLogLines(TextBox log)
+    {
+        EditRect edit;
+        GetEditRect(log.Handle, EM_GETRECT, IntPtr.Zero, out edit);
+        Rectangle visible = log.RectangleToScreen(Rectangle.FromLTRB(edit.Left, edit.Top, edit.Right, edit.Bottom));
+        for (Control ancestor = log.Parent; ancestor != null; ancestor = ancestor.Parent)
+            visible.Intersect(ancestor.RectangleToScreen(ancestor.ClientRectangle));
+
+        int first = (int)SendMessage(log.Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero);
+        int firstChar = log.GetFirstCharIndexFromLine(first);
+        int nextChar = log.GetFirstCharIndexFromLine(first + 1);
+        if (firstChar < 0 || nextChar < 0) throw new Exception("The log test needs several actual entries.");
+        int lineHeight = log.GetPositionFromCharIndex(nextChar).Y - log.GetPositionFromCharIndex(firstChar).Y;
+        if (lineHeight <= 0) throw new Exception("Could not measure the Windows edit control's line spacing.");
+        int count = 0;
+        for (int line = first; ; line++)
+        {
+            int index = log.GetFirstCharIndexFromLine(line);
+            if (index < 0 || index >= log.TextLength) break;
+            Point start = log.PointToScreen(log.GetPositionFromCharIndex(index));
+            if (start.Y + lineHeight > visible.Bottom) break;
+            if (start.Y >= visible.Top) count++;
+        }
+        return count;
+    }
+
+    private static void CheckUpgradeLogLayout()
+    {
+        using (MainForm form = new MainForm())
+        {
+            form.Show(); Application.DoEvents();
+            Find<Button>(form, "UpgradePageTab").PerformClick(); Application.DoEvents();
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            for (int query = 0; query < 28; query++) CheckReadAllFirmwareVersionsWithoutPackage(form);
+            string before = log.Text;
+            float dpi;
+            using (Graphics graphics = form.CreateGraphics()) dpi = graphics.DpiY;
+            int originalHeight = form.Height;
+            int originalLines = VisibleLogLines(log);
+            Console.WriteLine("Upgrade log at {0} DPI, default window {1} x {2}: {3} full visible body lines",
+                dpi, form.Width, form.Height, originalLines);
+            if (dpi == 96 && originalLines < 8)
+                throw new Exception("The default window must show at least eight upgrade log body lines at 100% scaling.");
+
+            form.Height += 96; Application.DoEvents();
+            int tallerLines = VisibleLogLines(log);
+            Console.WriteLine("Upgrade log at {0} DPI, taller window {1} x {2}: {3} full visible body lines",
+                dpi, form.Width, form.Height, tallerLines);
+            if (form.Height <= originalHeight || tallerLines <= originalLines)
+                throw new Exception("Making the window taller must expose more full upgrade log body lines.");
+
+            Find<Button>(form, "PackPageTab").PerformClick();
+            Find<Button>(form, "UpgradePageTab").PerformClick();
+            Application.DoEvents();
+            if (log.Text != before)
+                throw new Exception("Resizing and switching pages must retain the upgrade log entries in order.");
+            Console.WriteLine("PASS resize and page switching preserve the upgrade log entries");
+            form.Close();
+        }
     }
 
     private static void CheckRejectedDeviceState(MainForm form, string package, byte state)
@@ -2137,6 +2204,11 @@ internal static class LocalUpgradeUiTests
             Environment.SetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR", Path.Combine(work, "settings"));
             Application.EnableVisualStyles();
             StartVersionConfirmationHelper();
+            if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "upgrade-log-layout")
+            {
+                CheckUpgradeLogLayout();
+                if (args.Length > 1 && args[1] == "upgrade-log-layout") return 0;
+            }
             if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip")
             {
                 CheckMaintenanceIp(Path.GetFullPath(args[0]), work);

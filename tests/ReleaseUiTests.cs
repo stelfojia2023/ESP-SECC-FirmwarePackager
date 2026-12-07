@@ -304,17 +304,12 @@ internal static class ReleaseUiTests
         return candidates[position];
     }
 
-    private static Node EditByLabel(IntPtr root, string labelText)
+    private static void CheckWindowBounds(IntPtr root, Rect expected)
     {
-        List<Node> nodes = Children(root);
-        Node label = null;
-        foreach (Node node in nodes) if (node.Text == labelText && IsWindowVisible(node.Handle)) { label = node; break; }
-        if (label == null) throw new Exception("Missing label: " + labelText);
-        foreach (Node node in nodes)
-            if (IsClass(node, "EDIT") && IsWindowVisible(node.Handle) && node.Bounds.Left >= label.Bounds.Right &&
-                Math.Abs((node.Bounds.Top + node.Bounds.Bottom) - (label.Bounds.Top + label.Bounds.Bottom)) < 20)
-                return node;
-        throw new Exception("Missing input for label: " + labelText);
+        Rect actual;
+        if (!GetWindowRect(root, out actual) || actual.Left != expected.Left || actual.Top != expected.Top ||
+            actual.Right != expected.Right || actual.Bottom != expected.Bottom)
+            throw new Exception("Switching pages changed the delivered window's size or position.");
     }
 
     private static bool ContainsText(IntPtr root, string expected)
@@ -633,8 +628,11 @@ internal static class ReleaseUiTests
             WaitUntil(delegate { header = UntitledHeaderDialog(id); return header != IntPtr.Zero; }, "Untitled header dialog did not appear.");
             if (!PostMessage(header, WM_CLOSE, IntPtr.Zero, IntPtr.Zero)) throw new Exception("Could not close header dialog.");
             WaitUntil(delegate { return UntitledHeaderDialog(id) == IntPtr.Zero; }, "Header dialog did not close.");
+            Rect sharedBounds;
+            if (!GetWindowRect(root, out sharedBounds)) throw new Exception("Could not read the packaging window bounds.");
             Click(Button(root, "设备升级", 0).Handle);
-            WaitUntil(delegate { return ContainsText(root, "准备本地升级"); }, "Upgrade page did not appear.");
+            WaitUntil(delegate { return IsWindowVisible(Button(root, "开始升级", 0).Handle); }, "Upgrade page did not appear.");
+            CheckWindowBounds(root, sharedBounds);
             Click(Button(root, "! 操作说明", 0).Handle);
             DismissError(id, "操作说明", "设备升级");
             Node upgradeBrowse = Button(root, "选择升级 BIN", 0);
@@ -643,17 +641,22 @@ internal static class ReleaseUiTests
                 throw new Exception("Generated package was not handed to the upgrade page.");
             if (!IsWindowEnabled(Button(root, "开始升级", 0).Handle) || !ContainsText(root, "准备本地升级"))
                 throw new Exception("A valid package did not enable local upgrade.");
-            Click(Button(root, "远程升级", 0).Handle);
-            WaitUntil(delegate { return ContainsText(root, "运营平台升级接口尚未接入"); }, "Remote upgrade settings did not appear.");
-            if (IsWindowEnabled(Button(root, "开始升级", 0).Handle))
-                throw new Exception("Remote upgrade placeholder must remain disabled.");
-            Node cpid = EditByLabel(root, "CPID");
-            SetText(cpid.Handle, "TEST-CPID-001");
-            Click(Button(root, "本地升级", 0).Handle);
-            WaitUntil(delegate { return ContainsText(root, "准备本地升级"); }, "Local upgrade settings did not return.");
-            Click(Button(root, "远程升级", 0).Handle);
-            WaitUntil(delegate { return IsWindowVisible(cpid.Handle); }, "Remote upgrade settings did not return.");
-            if (Describe(cpid.Handle).Text != "TEST-CPID-001") throw new Exception("CPID was lost when switching modes.");
+            foreach (Node child in Children(root))
+                if (child.Text == "本地升级" || child.Text == "远程升级" || child.Text == "CPID" ||
+                    child.Text == "平台地址" || child.Text.Contains("运营平台升级接口尚未接入"))
+                    throw new Exception("The direct local upgrade page contains an obsolete mode selector or platform form.");
+            Node timeout = Button(root, "超时设置", 0);
+            Node deviceIp = EditInRow(root, timeout, 0), devicePort = EditInRow(root, timeout, 1);
+            if (deviceIp.Text != "192.168.198.50" || devicePort.Text != "8090" ||
+                !IsWindowEnabled(deviceIp.Handle) || !IsWindowEnabled(devicePort.Handle))
+                throw new Exception("Direct upgrade entry does not show editable device IP and port.");
+            Click(timeout.Handle);
+            IntPtr timeoutDialog = IntPtr.Zero;
+            WaitUntil(delegate { timeoutDialog = Dialog(id, "本地升级超时设置"); return timeoutDialog != IntPtr.Zero; },
+                "Timeout settings did not open from the local upgrade page.");
+            if (!ContainsText(timeoutDialog, "等待版本（秒）")) throw new Exception("The timeout settings form is incomplete.");
+            Click(Button(timeoutDialog, "取消", 0).Handle);
+            WaitUntil(delegate { return Dialog(id, "本地升级超时设置") == IntPtr.Zero; }, "Timeout settings did not close.");
             if (args.Length == 3)
             {
                 string previous = Path.GetFullPath(args[2]);
@@ -667,6 +670,8 @@ internal static class ReleaseUiTests
             }
             Click(Button(root, "固件打包", 0).Handle);
             WaitUntil(delegate { return IsWindowVisible(Button(root, "包生成", 0).Handle); }, "Packaging page did not return.");
+            CheckWindowBounds(root, sharedBounds);
+            Console.WriteLine("PASS delivered EXE opens local device settings directly and keeps its window bounds in both directions");
             Node history = ResultHistory(root);
             string beforeClear = Describe(history.Handle).Text;
             if (!beforeClear.Contains("已添加 M4") || !beforeClear.Contains("打包失败") ||
