@@ -142,7 +142,7 @@ internal static class LocalUpgradeUiTests
         if (!condition()) throw new Exception(message);
     }
 
-    private static void CheckReadAllFirmwareVersionsWithoutPackage(MainForm form)
+    private static void CheckReadFirmwareVersionsWithoutPackage(MainForm form, bool mixedResults)
     {
         TextBox path = Find<TextBox>(form, "UpgradePackagePath");
         TextBox info = Find<TextBox>(form, "UpgradePackageInfo");
@@ -150,18 +150,30 @@ internal static class LocalUpgradeUiTests
         TextBox portBox = Find<TextBox>(form, "LocalDevicePort");
         Label status = Find<Label>(form, "UpgradeStatus");
         Button start = Find<Button>(form, "StartUpgradeButton");
-        Button stop = Find<Button>(form, "StopUpgradeButton");
         Button read = Find<Button>(form, "ReadFirmwareVersionsButton");
+        Rectangle startBounds = start.RectangleToScreen(start.ClientRectangle);
+        Rectangle readBounds = read.RectangleToScreen(read.ClientRectangle);
+        if (!read.Visible || read.Text != "读取版本" || readBounds.Top != startBounds.Top ||
+            readBounds.Left < startBounds.Right || readBounds.Left - startBounds.Right > 12)
+            throw new Exception("读取版本 must sit immediately to the right of 开始升级. Found " +
+                read.Text + " " + readBounds + " with start at " + startBounds + ".");
+        if (form.Controls.Find("StopUpgradeButton", true).Length != 0 ||
+            form.Controls.Find("StopUpgradeHint", true).Length != 0)
+            throw new Exception("The stop placeholder must be removed.");
         string oldIp = ip.Text, oldPort = portBox.Text, oldInfo = info.Text, oldStatus = status.Text;
-        if (path.Text.Length != 0 || start.Enabled || stop.Enabled || !read.Enabled)
-            throw new Exception("An empty local package must allow read only, not start or stop.");
+        if (path.Text.Length != 0 || start.Enabled || !read.Enabled)
+            throw new Exception("An empty local package must allow reading versions and keep start disabled.");
 
         TcpListener server = new TcpListener(IPAddress.Loopback, 0);
         server.Start();
         IPEndPoint endpoint = (IPEndPoint)server.LocalEndpoint;
         string failure = null;
         TextBox operationLog = Find<TextBox>(form, "UpgradeOperationLog");
-        string oldLog = operationLog.Text;
+        int oldLogLength = operationLog.TextLength;
+        byte[] versions = mixedResults ? new byte[] { 5, 1, 0, 2, (byte)'V', (byte)'1',
+            2, 1, 0, 3, 2, 0, 4, 3, 0, 5, 0, 2, (byte)'V', (byte)'5' } :
+            new byte[] { 5, 1, 0, 2, (byte)'V', (byte)'1', 2, 0, 2, (byte)'V', (byte)'2',
+                3, 0, 2, (byte)'V', (byte)'3', 4, 0, 2, (byte)'V', (byte)'4', 5, 0, 2, (byte)'V', (byte)'5' };
         Thread peer = new Thread(delegate()
         {
             try
@@ -175,8 +187,7 @@ internal static class LocalUpgradeUiTests
                     if (query.Payload.Length != expected.Length) throw new Exception("Wrong version query length.");
                     for (int i = 0; i < expected.Length; i++)
                         if (query.Payload[i] != expected[i]) throw new Exception("Wrong version query target count or order.");
-                    Reply(stream, query, new byte[] { 5, 1, 0, 2, (byte)'V', (byte)'1',
-                        2, 1, 0, 3, 2, 0, 4, 3, 0, 5, 0, 2, (byte)'V', (byte)'5' });
+                    Reply(stream, query, versions);
                     if (stream.ReadByte() >= 0) throw new Exception("The read-only action sent another command.");
                 }
             }
@@ -188,24 +199,53 @@ internal static class LocalUpgradeUiTests
             ip.Text = endpoint.Address.ToString(); portBox.Text = endpoint.Port.ToString();
             peer.Start();
             read.PerformClick();
-            if (read.Enabled || start.Enabled || stop.Enabled)
-                throw new Exception("The read must not allow concurrent read, start, or stop.");
+            if (read.Enabled || start.Enabled)
+                throw new Exception("A version query must keep read and start disabled while it runs.");
             WaitFor(delegate
             {
-                string added = operationLog.Text.Substring(Math.Min(oldLog.Length, operationLog.Text.Length));
-                return read.Enabled && added.Contains("PFC：V1") && added.Contains("ESP32：V5");
+                return read.Enabled && operationLog.TextLength > oldLogLength;
             }, "The read-only version result did not appear in the upgrade log.");
-            string report = operationLog.Text.Substring(Math.Min(oldLog.Length, operationLog.Text.Length));
-            if (!report.Contains(endpoint.ToString()) || !report.Contains("PFC：V1") ||
-                !report.Contains("LLC：未就绪") || !report.Contains("M4：不支持查询") ||
-                !report.Contains("PLC：不可用") || !report.Contains("ESP32：V5"))
+            string report = operationLog.Text.Substring(oldLogLength);
+            string[] expectedResults = mixedResults ?
+                new[] { "PFC：V1", "LLC：未就绪", "M4：不支持查询", "PLC：不可用", "ESP32：V5" } :
+                new[] { "PFC：V1", "LLC：V2", "M4：V3", "PLC：V4", "ESP32：V5" };
+            if (!report.Contains(endpoint.ToString()) || !expectedResults.All(report.Contains))
                 throw new Exception("The version result did not distinguish all five firmware versions and states: " + report);
-            if (path.Text.Length != 0 || info.Text != oldInfo || status.Text != oldStatus || start.Enabled || stop.Enabled)
+            if (path.Text.Length != 0 || info.Text != oldInfo || status.Text != oldStatus || start.Enabled || read.Text != "读取版本")
                 throw new Exception("Read-only version results changed the upgrade package or task state.");
             if (!peer.Join(3000) || failure != null || server.Pending())
                 throw new Exception("The read-only command was not the sole request: " + failure);
         }
         finally { server.Stop(); ip.Text = oldIp; portBox.Text = oldPort; }
+    }
+
+    private static void CheckReadFirmwareVersionsConnectionFailure(MainForm form)
+    {
+        TextBox ip = Find<TextBox>(form, "LocalDeviceIp");
+        TextBox port = Find<TextBox>(form, "LocalDevicePort");
+        Button read = Find<Button>(form, "ReadFirmwareVersionsButton");
+        TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+        string oldIp = ip.Text, oldPort = port.Text;
+        int oldLogLength = log.TextLength;
+        using (Socket closedPeer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        {
+            closedPeer.ExclusiveAddressUse = true;
+            closedPeer.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            IPEndPoint endpoint = (IPEndPoint)closedPeer.LocalEndPoint;
+            try
+            {
+                ip.Text = endpoint.Address.ToString();
+                port.Text = endpoint.Port.ToString();
+                read.PerformClick();
+                WaitFor(delegate { return read.Enabled && log.TextLength > oldLogLength; },
+                    "A failed version connection must report an error and allow retry.");
+                string report = log.Text.Substring(oldLogLength);
+                if (read.Text != "读取版本" || !report.Contains(endpoint.ToString()) ||
+                    !report.Contains("读取固件版本失败") || report.Contains("PFC：") || report.Contains("ESP32："))
+                    throw new Exception("The upgrade log did not report the failed version connection: " + report);
+            }
+            finally { ip.Text = oldIp; port.Text = oldPort; }
+        }
     }
 
     private static int VisibleLogLines(TextBox log)
@@ -241,7 +281,7 @@ internal static class LocalUpgradeUiTests
             form.Show(); Application.DoEvents();
             Find<Button>(form, "UpgradePageTab").PerformClick(); Application.DoEvents();
             TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
-            for (int query = 0; query < 28; query++) CheckReadAllFirmwareVersionsWithoutPackage(form);
+            for (int query = 0; query < 28; query++) CheckReadFirmwareVersionsWithoutPackage(form, true);
             string before = log.Text;
             float dpi;
             using (Graphics graphics = form.CreateGraphics()) dpi = graphics.DpiY;
@@ -585,6 +625,8 @@ internal static class LocalUpgradeUiTests
             else maintenance.Peer = new IPEndPoint(IPAddress.Loopback, port);
             confirm.Start();
             Find<Button>(form, "StartUpgradeButton").PerformClick();
+            Button readVersions = Find<Button>(form, "ReadFirmwareVersionsButton");
+            if (readVersions.Enabled) throw new Exception("Starting an upgrade must disable version reading.");
             AssertStartLabel(form, true);
             AssertCompletedStages(form, 0);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("包传输进度：0%"); },
@@ -618,7 +660,7 @@ internal static class LocalUpgradeUiTests
             {
                 Button restore = Find<Button>(form, "RestoreMaintenanceIpButton");
                 Button endWait = Find<Button>(form, "EndUpgradeWaitButton");
-                if (restore.Enabled || !endWait.Visible || !endWait.Enabled || Find<Button>(form, "StopUpgradeButton").Enabled)
+                if (restore.Enabled || !endWait.Visible || !endWait.Enabled || readVersions.Enabled)
                     throw new Exception("While observing, restore must be disabled and only client end-wait offered.");
                 endWait.PerformClick();
                 WaitFor(delegate { return restore.Enabled && !endWait.Visible; }, "Ending observation did not release restore.");
@@ -648,6 +690,7 @@ internal static class LocalUpgradeUiTests
             }, "The finished task and matching versions must be displayed separately.");
             AssertCompletedStages(form, 6, 100);
             AssertStartLabel(form, false);
+            if (!readVersions.Enabled) throw new Exception("Completing an upgrade must re-enable version reading.");
             if (!peer.Join(3000)) throw new Exception("The simulated transfer did not finish.");
             if (versionConfirmationText == null || !versionConfirmationText.Contains("未就绪") ||
                 !versionConfirmationText.Contains("不能证明本次重新写入"))
@@ -1235,8 +1278,11 @@ internal static class LocalUpgradeUiTests
             if (server.Pending()) throw new Exception("Lookup must not resume before user confirmation.");
             Interlocked.Exchange(ref manualResume, 1);
             resume.PerformClick();
+            Button readVersions = Find<Button>(form, "ReadFirmwareVersionsButton");
+            if (readVersions.Enabled) throw new Exception("Continuing to wait must disable version reading.");
             WaitFor(delegate { return status.Text.Contains("任务已结束") && status.Text.Contains("版本核对通过"); },
                 "Manual continuation must finish observing the original task.");
+            if (!readVersions.Enabled) throw new Exception("Finishing a continued wait must re-enable version reading.");
             if (!peer.Join(3000) || failure != null)
                 throw new Exception("Read-only lost-END continuation failed: " + failure);
         }
@@ -2017,6 +2063,10 @@ internal static class LocalUpgradeUiTests
         internal readonly List<Adapter> Devices = new List<Adapter>();
         internal Guid LastProbe, LastMutation, LastTaskAdapter;
         internal IPEndPoint Peer;
+        internal IPAddress LastTaskSource;
+        internal Action BeforeProbe;
+        internal Action BeforeAdd;
+        internal Action BeforeRemove;
 
         public IList<MaintenanceAdapter> ConnectedAdapters()
         {
@@ -2055,6 +2105,7 @@ internal static class LocalUpgradeUiTests
 
         public void AddAddress(Guid adapter, uint marker)
         {
+            if (BeforeAdd != null) BeforeAdd();
             Adapter device = Devices.Single(item => item.Id == adapter);
             LastMutation = adapter;
             device.AddressMarker = marker;
@@ -2064,6 +2115,7 @@ internal static class LocalUpgradeUiTests
 
         public void RemoveAddress(Guid adapter, uint marker)
         {
+            if (BeforeRemove != null) BeforeRemove();
             Adapter device = Devices.Single(item => item.Id == adapter);
             if (device.AddressMarker != marker) return;
             LastMutation = adapter;
@@ -2073,6 +2125,7 @@ internal static class LocalUpgradeUiTests
 
         public bool Probe(Guid adapter, IPAddress source)
         {
+            if (BeforeProbe != null) BeforeProbe();
             LastProbe = adapter;
             Adapter device = Devices.Single(item => item.Id == adapter);
             return source.ToString() == "192.168.198.51" ? device.TemporaryReachable : device.ExistingReachable;
@@ -2083,6 +2136,7 @@ internal static class LocalUpgradeUiTests
             if (device.Address.ToString() != "192.168.198.50" || device.Port != 8090)
                 throw new Exception("Maintenance attempted an unexpected device endpoint.");
             LastTaskAdapter = adapter;
+            LastTaskSource = source;
             Adapter selected = Devices.Single(item => item.Id == adapter);
             if (!selected.Connected || Peer == null) throw new SocketException((int)SocketError.NetworkDown);
             return socket.BeginConnect(Peer, null, null);
@@ -2102,12 +2156,131 @@ internal static class LocalUpgradeUiTests
     {
         Button action = Find<Button>(form, restore ? "RestoreMaintenanceIpButton" : "ConfigureMaintenanceIpButton");
         if (!action.Visible || !action.Enabled) throw new Exception("Maintenance action unavailable: " + action.Text);
+        Label status = Find<Label>(form, "MaintenanceIpStatus");
+        TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+        int previousLog = log.TextLength;
         action.PerformClick();
         WaitFor(delegate
         {
             return Find<Button>(form, "ConfigureMaintenanceIpButton").Enabled &&
-                Find<Label>(form, "UpgradeStatus").Text.Contains(expected);
-        }, "Maintenance did not report " + expected + ". State: " + Find<Label>(form, "UpgradeStatus").Text);
+                status.Text.Contains(expected);
+        }, "Maintenance did not report " + expected + ". State: " + status.Text);
+        if (!log.Text.Substring(previousLog).Contains(expected))
+            throw new Exception("Maintenance did not log " + expected);
+    }
+
+    private static void CheckMaintenanceFeedback(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        system.Devices.Add(new MaintenanceFixture.Adapter { Name = "USB Ethernet", ExistingReachable = true });
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-feedback")))
+        using (ManualResetEventSlim release = new ManualResetEventSlim())
+        {
+            system.BeforeProbe = delegate { release.Wait(5000); };
+            Button configure = Find<Button>(form, "ConfigureMaintenanceIpButton");
+            configure.PerformClick();
+            try
+            {
+                Control settings = Find<Control>(form, "UpgradeSettingsCard");
+                Label adapter = Find<Label>(settings, "MaintenanceAdapterStatus");
+                Label status = Find<Label>(settings, "MaintenanceIpStatus");
+                WaitFor(delegate
+                {
+                    return adapter.Visible && adapter.Text.Contains("USB Ethernet") && status.Visible &&
+                        status.Text.Contains("正在探测") && status.Text.Contains("192.0.2.12") &&
+                        status.Text.Contains("192.168.198.50:8090");
+                }, "The selected adapter, source IPv4 and active port probe must be visible beside the maintenance buttons.");
+                release.Set();
+                WaitFor(delegate { return configure.Enabled; }, "The maintenance probe did not complete.");
+                string log = Find<TextBox>(form, "UpgradeOperationLog").Text;
+                foreach (string result in new[] { "沿用现有地址", "192.0.2.12", "192.168.198.50:8090", "已连通" })
+                    if (!status.Text.Contains(result) || !log.Contains(result))
+                        throw new Exception("The reused address and probe result must appear in the maintenance area and log: " + result);
+                if (!log.Contains("USB Ethernet")) throw new Exception("The log omitted the selected maintenance adapter.");
+            }
+            finally { release.Set(); }
+        }
+        Console.WriteLine("PASS maintenance feedback: visible adapter and active probe, reused IPv4 and port result in place and in the log");
+    }
+
+    private static void CheckMaintenanceTemporaryFeedback(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        system.Devices.Add(new MaintenanceFixture.Adapter { Name = "Service Ethernet" });
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-temporary-feedback")))
+        using (ManualResetEventSlim release = new ManualResetEventSlim())
+        {
+            system.BeforeAdd = delegate { release.Wait(5000); };
+            Button configure = Find<Button>(form, "ConfigureMaintenanceIpButton");
+            Label status = Find<Label>(form, "MaintenanceIpStatus");
+            configure.PerformClick();
+            try
+            {
+                WaitFor(delegate
+                {
+                    return !configure.Enabled && status.Text.Contains("正在设置临时地址 192.168.198.51/24");
+                }, "The maintenance IP area must report the temporary IPv4 while Windows is adding it.");
+                release.Set();
+                WaitFor(delegate { return configure.Enabled; }, "The temporary IPv4 probe did not complete.");
+                string log = Find<TextBox>(form, "UpgradeOperationLog").Text;
+                foreach (string result in new[] { "192.168.198.51/24", "无法连接 192.168.198.50:8090", "可一键还原" })
+                    if (!status.Text.Contains(result) || !log.Contains(result))
+                        throw new Exception("The temporary IPv4, failed probe and recovery hint must appear in the maintenance area and log: " + result);
+                if (!Find<Button>(form, "RestoreMaintenanceIpButton").Enabled)
+                    throw new Exception("An unreachable port must leave the temporary IPv4 available for restoration.");
+            }
+            finally { release.Set(); }
+        }
+        Console.WriteLine("PASS temporary IPv4 setting, unreachable endpoint and available restore in maintenance feedback and log");
+    }
+
+    private static void CheckMaintenanceRestoreFeedback(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        MaintenanceFixture.Adapter wired = new MaintenanceFixture.Adapter
+        {
+            Name = "Service Ethernet", Gateways = new[] { "192.0.2.1" },
+            Addresses = new[] { "192.0.2.12/255.255.255.0" }
+        };
+        system.Devices.Add(wired);
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-restore-feedback")))
+        using (ManualResetEventSlim release = new ManualResetEventSlim())
+        {
+            MaintenanceAction(form, false, "可一键还原");
+            wired.Dhcp = true;
+            wired.Addresses = new string[0];
+            wired.Gateways = new[] { "192.0.2.2" };
+            system.BeforeRemove = delegate { release.Wait(5000); };
+            Button restore = Find<Button>(form, "RestoreMaintenanceIpButton");
+            Label status = Find<Label>(form, "MaintenanceIpStatus");
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            int previousLog = log.TextLength;
+            restore.PerformClick();
+            try
+            {
+                WaitFor(delegate { return !restore.Enabled && status.Text.Contains("正在移除临时地址 192.168.198.51"); },
+                    "The maintenance area must show the temporary IPv4 being removed.");
+                release.Set();
+                WaitFor(delegate { return restore.Enabled; }, "Restore must stay available after an original configuration mismatch.");
+                string mismatchLog = log.Text.Substring(previousLog);
+                foreach (string result in new[] { "临时地址 192.168.198.51 已清除", "DHCP 状态", "静态 IPv4 地址", "IPv4 网关", "保留还原记录" })
+                    if (!status.Text.Contains(result) || !mismatchLog.Contains(result))
+                        throw new Exception("Restore must show and log removal, each changed setting and the retained snapshot: " + result);
+                if (TextRenderer.MeasureText(status.Text, status.Font).Width > status.ClientSize.Width)
+                    throw new Exception("The configuration mismatch must fit in the default window beside the maintenance controls.");
+            }
+            finally { release.Set(); }
+
+            wired.Dhcp = false;
+            wired.Addresses = new[] { "192.0.2.12/255.255.255.0" };
+            wired.Gateways = new[] { "192.0.2.1" };
+            previousLog = log.TextLength;
+            MaintenanceAction(form, true, "原静态 IPv4 配置核对通过");
+            if (restore.Enabled || !status.Text.Contains("临时地址 192.168.198.51 已清除") ||
+                !log.Text.Substring(previousLog).Contains("原静态 IPv4 配置核对通过"))
+                throw new Exception("Rechecking the original configuration must show address removal, confirm the result and clear the restore entry.");
+        }
+        Console.WriteLine("PASS restore feedback: temporary IPv4 removal, configuration differences, retained record and successful recheck");
     }
 
     private static void CheckMaintenanceIp(string package, string work)
@@ -2127,7 +2300,7 @@ internal static class LocalUpgradeUiTests
             MaintenanceAction(form, false, "未找到已接线");
             wired.Connected = true;
             wired.ExistingReachable = true;
-            MaintenanceAction(form, false, "沿用当前配置");
+            MaintenanceAction(form, false, "沿用现有地址");
             if (system.LastProbe != wired.Id || restore.Enabled || wired.State != MaintenanceAddressState.Absent)
                 throw new Exception("An already reachable configuration was changed.");
 
@@ -2150,7 +2323,8 @@ internal static class LocalUpgradeUiTests
                 };
                 chooser.Start();
                 MaintenanceAction(form, false, "无法连接 192.168.198.50:8090");
-                if (!selected || !restore.Enabled || system.LastMutation != wired.Id ||
+                if (!selected || !Find<Label>(form, "MaintenanceAdapterStatus").Text.Contains(wired.Name) ||
+                    !restore.Enabled || system.LastMutation != wired.Id ||
                     other.State != MaintenanceAddressState.Absent)
                     throw new Exception("Multiple candidates require deliberate selection and touch only that adapter.");
             }
@@ -2167,15 +2341,17 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("Repeat configuration replaced the original snapshot or changed the maintenance endpoint.");
 
             CheckCompleteTransfer(form, package, work, true, system);
-            if (system.LastTaskAdapter != wired.Id)
-                throw new Exception("The initial maintenance task did not use the selected adapter.");
+            IPAddress temporarySource = IPAddress.Parse("192.168.198.51");
+            if (system.LastTaskAdapter != wired.Id || !temporarySource.Equals(system.LastTaskSource))
+                throw new Exception("The initial maintenance task did not use the selected adapter and source IPv4.");
 
             system.Peer = null;
             wired.Connected = false;
             other.Connected = true;
             other.ExistingReachable = true;
-            MaintenanceAction(form, false, "沿用当前配置");
+            MaintenanceAction(form, false, "沿用现有地址");
             system.LastTaskAdapter = Guid.Empty;
+            system.LastTaskSource = null;
             Find<Button>(form, "ContinueUpgradeButton").PerformClick();
             Button endWait = Find<Button>(form, "EndUpgradeWaitButton");
             WaitFor(delegate
@@ -2183,14 +2359,14 @@ internal static class LocalUpgradeUiTests
                 return endWait.Enabled && endWait.Visible &&
                     Find<Label>(form, "UpgradeStatus").Text.Contains("等待重新查询");
             }, "A disconnected original adapter did not enter retryable observation.");
-            if (system.LastTaskAdapter != wired.Id)
-                throw new Exception("A later adapter selection redirected the original maintenance task.");
+            if (system.LastTaskAdapter != wired.Id || !temporarySource.Equals(system.LastTaskSource))
+                throw new Exception("A later adapter selection changed the original maintenance task's adapter or source IPv4.");
             endWait.PerformClick();
             WaitFor(delegate { return restore.Enabled; }, "Ending the pinned wait did not release restore.");
             wired.Connected = true;
             other.Connected = false;
 
-            MaintenanceAction(form, true, "已还原原 DHCP 配置");
+            MaintenanceAction(form, true, "原 DHCP 配置核对通过");
             if (restore.Enabled || Directory.GetFiles(snapshots).Length != 0 || !wired.Dhcp ||
                 wired.Gateways[0] != "192.0.2.2" || wired.Dns != "203.0.113.11")
                 throw new Exception("DHCP restoration must preserve lease changes and DNS, then clear the snapshot.");
@@ -2202,8 +2378,8 @@ internal static class LocalUpgradeUiTests
             other.State = MaintenanceAddressState.Absent;
 
             wired.Duplicate = true;
-            MaintenanceAction(form, false, "冲突");
-            MaintenanceAction(form, true, "已还原原 DHCP 配置");
+            MaintenanceAction(form, false, "维护地址 192.168.198.51 冲突");
+            MaintenanceAction(form, true, "原 DHCP 配置核对通过");
             wired.Duplicate = false;
 
             wired.Dhcp = false;
@@ -2227,7 +2403,7 @@ internal static class LocalUpgradeUiTests
             if (wired.State != MaintenanceAddressState.Preferred || Directory.GetFiles(snapshots).Length != 1)
                 throw new Exception("Restore removed or took ownership of an externally replaced address.");
             wired.State = MaintenanceAddressState.Absent;
-            MaintenanceAction(reopened, true, "已还原原静态 IPv4 配置");
+            MaintenanceAction(reopened, true, "原静态 IPv4 配置核对通过");
             if (wired.State != MaintenanceAddressState.Absent || wired.Dhcp || wired.Addresses.Length != 2 ||
                 wired.Gateways[0] != "192.0.2.2" || Directory.GetFiles(snapshots).Length != 0)
                 throw new Exception("Original static configuration was not verified after the same adapter reconnected.");
@@ -2250,6 +2426,13 @@ internal static class LocalUpgradeUiTests
                 CheckUpgradeLogLayout();
                 if (args.Length > 1 && args[1] == "upgrade-log-layout") return 0;
             }
+            if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip-feedback")
+            {
+                CheckMaintenanceFeedback(work);
+                CheckMaintenanceTemporaryFeedback(work);
+                CheckMaintenanceRestoreFeedback(work);
+                if (args.Length > 1 && args[1] == "maintenance-ip-feedback") return 0;
+            }
             if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip")
             {
                 CheckMaintenanceIp(Path.GetFullPath(args[0]), work);
@@ -2261,9 +2444,11 @@ internal static class LocalUpgradeUiTests
                 Find<Button>(form, "UpgradePageTab").PerformClick(); Application.DoEvents();
                 if (args.Length > 1 && args[1] == "read-firmware-versions")
                 {
-                    CheckReadAllFirmwareVersionsWithoutPackage(form);
+                    CheckReadFirmwareVersionsWithoutPackage(form, false);
+                    CheckReadFirmwareVersionsWithoutPackage(form, true);
+                    CheckReadFirmwareVersionsConnectionFailure(form);
                     form.Close();
-                    Console.WriteLine("PASS local UI: read all five firmware versions with one read-only request and no package");
+                    Console.WriteLine("PASS local UI: standalone version read, mixed target states and connection failure");
                     return 0;
                 }
                 if (args.Length > 1 && args[1] == "review-reboot")
@@ -2339,7 +2524,9 @@ internal static class LocalUpgradeUiTests
                     Console.WriteLine("PASS waiting deadline bounds a silent query");
                     return 0;
                 }
-                CheckReadAllFirmwareVersionsWithoutPackage(form);
+                CheckReadFirmwareVersionsWithoutPackage(form, false);
+                CheckReadFirmwareVersionsWithoutPackage(form, true);
+                CheckReadFirmwareVersionsConnectionFailure(form);
                 CheckPlcVersionWarnings(form, work);
                 TextBox path = Find<TextBox>(form, "UpgradePackagePath");
                 TextBox info = Find<TextBox>(form, "UpgradePackageInfo");

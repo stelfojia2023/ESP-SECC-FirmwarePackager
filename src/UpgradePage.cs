@@ -22,10 +22,11 @@ namespace SeccFirmwarePackager
         private readonly TextBox operationLog = new TextBox();
         private readonly Button start = new RaisedButton();
         private readonly Button continueButton = new RaisedButton();
-        private readonly Button stopUpgrade = new RaisedButton();
         private readonly Button readVersions = new RaisedButton();
         private readonly Button configureIp = new RaisedButton();
         private readonly Button restoreIp = new RaisedButton();
+        private readonly Label maintenanceAdapterStatus = FieldLabel("");
+        private readonly Label maintenanceIpStatus = FieldLabel("");
         private readonly Button endWait = new RaisedButton();
         private readonly MaintenanceNetwork maintenanceNetwork;
         private MaintenanceConnection maintenanceBinding;
@@ -45,7 +46,6 @@ namespace SeccFirmwarePackager
         private readonly TableLayoutPanel upgradeStages = CreateLayout(2);
         private readonly Label[] stageLabels = new Label[6];
         private readonly Panel[] stageLines = new Panel[6];
-        private readonly Label stopHint = FieldLabel("协议未接入");
         private UpgradeStage completedStages;
         private bool upgradeInProgress;
         private bool candidateValid;
@@ -101,7 +101,7 @@ namespace SeccFirmwarePackager
             ColumnCount = 1; RowCount = 4;
             ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 94));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
             RowStyles.Add(new RowStyle(SizeType.Absolute, 166));
             RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -180,19 +180,16 @@ namespace SeccFirmwarePackager
             start.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top; start.Margin = new Padding(3, 2, 3, 3);
             Style(start, true); start.Click += StartClicked;
             upgradeActions.Dock = DockStyle.Fill; upgradeActions.Margin = Padding.Empty;
-            upgradeActions.ColumnCount = 2; upgradeActions.RowCount = 2;
+            upgradeActions.ColumnCount = 2; upgradeActions.RowCount = 1;
             upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             // 40 px buttons need 45 px including their 2 px top and 3 px bottom margins.
             upgradeActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-            upgradeActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             upgradeActions.Controls.Add(start, 0, 0);
-            PrepareSecondaryButton(stopUpgrade, "StopUpgradeButton", "停止升级");
-            stopUpgrade.Size = start.Size; stopUpgrade.Margin = start.Margin;
-            stopUpgrade.Anchor = start.Anchor; stopUpgrade.Enabled = false;
-            upgradeActions.Controls.Add(stopUpgrade, 1, 0);
-            stopHint.Name = "StopUpgradeHint"; stopHint.TextAlign = ContentAlignment.MiddleCenter;
-            upgradeActions.Controls.Add(stopHint, 1, 1);
+            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取版本");
+            readVersions.Size = start.Size; readVersions.Margin = start.Margin; readVersions.Anchor = start.Anchor;
+            readVersions.Click += ReadFirmwareVersionsClicked;
+            upgradeActions.Controls.Add(readVersions, 1, 0);
             resultBody.Controls.Add(upgradeActions, 1, 0);
             upgradeStages.Name = "UpgradeStages"; upgradeStages.AccessibleName = "本地升级流程";
             upgradeStages.ColumnCount = stageLabels.Length;
@@ -240,9 +237,6 @@ namespace SeccFirmwarePackager
             Style(continueButton, false); continueButton.Click += ContinueClicked;
             resultBody.Controls.Add(continueButton, 1, 2);
             localActions.Dock = DockStyle.Fill; localActions.Margin = Padding.Empty; localActions.WrapContents = false;
-            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取固件版本");
-            readVersions.Size = new Size(180, 40); readVersions.Click += ReadFirmwareVersionsClicked;
-            localActions.Controls.Add(readVersions);
             PrepareSecondaryButton(endWait, "EndUpgradeWaitButton", "结束等待");
             endWait.Size = new Size(180, 40); endWait.Click += EndWaitClicked;
             tooltips.SetToolTip(endWait, "结束工具查询，设备可继续安装");
@@ -306,12 +300,13 @@ namespace SeccFirmwarePackager
 
         private TableLayoutPanel BuildLocalSettings()
         {
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 2, Margin = Padding.Empty, BackColor = Color.Transparent };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 3, Margin = Padding.Empty, BackColor = Color.Transparent };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             localIp.Text = MaintenanceNetwork.DeviceAddress.ToString();
             localPort.Text = MaintenanceNetwork.DevicePort.ToString();
             layout.Controls.Add(FieldLabel("设备 IP"), 0, 0);
@@ -331,16 +326,27 @@ namespace SeccFirmwarePackager
                 }
             };
             layout.Controls.Add(timeoutSettings, 4, 0);
-            FlowLayoutPanel networkActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
+            TableLayoutPanel networkActions = CreateLayout(1);
+            networkActions.ColumnCount = 3;
+            networkActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+            networkActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+            networkActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             PrepareSecondaryButton(configureIp, "ConfigureMaintenanceIpButton", "一键配 IP");
             PrepareSecondaryButton(restoreIp, "RestoreMaintenanceIpButton", "一键还原");
             configureIp.Size = restoreIp.Size = new Size(124, 30);
             configureIp.Click += delegate { ChangeMaintenanceIp(false); };
             restoreIp.Click += delegate { ChangeMaintenanceIp(true); };
-            networkActions.Controls.Add(configureIp);
-            networkActions.Controls.Add(restoreIp);
+            networkActions.Controls.Add(configureIp, 0, 0);
+            networkActions.Controls.Add(restoreIp, 1, 0);
+            maintenanceAdapterStatus.Name = "MaintenanceAdapterStatus";
+            maintenanceAdapterStatus.AutoEllipsis = true;
+            networkActions.Controls.Add(maintenanceAdapterStatus, 2, 0);
             layout.Controls.Add(networkActions, 0, 1);
             layout.SetColumnSpan(networkActions, 5);
+            maintenanceIpStatus.Name = "MaintenanceIpStatus";
+            maintenanceIpStatus.AutoEllipsis = true;
+            layout.Controls.Add(maintenanceIpStatus, 0, 2);
+            layout.SetColumnSpan(maintenanceIpStatus, 5);
             return layout;
         }
 
@@ -361,6 +367,9 @@ namespace SeccFirmwarePackager
             if (busy) return;
             busy = true;
             UpdateStart();
+            maintenanceAdapterStatus.Text = "";
+            tooltips.SetToolTip(maintenanceAdapterStatus, null);
+            SetMaintenanceStatus("正在查找已接线的实体有线网卡。", false);
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
@@ -370,24 +379,33 @@ namespace SeccFirmwarePackager
                     {
                         if (candidates.Count == 0)
                         {
-                            Finish(restoring ? "请重新连接保留原配置的实体有线网卡。" :
+                            FinishMaintenance(null, restoring ? "请重新连接保留原配置的实体有线网卡。" :
                                 "未找到已接线的实体有线网卡。", true);
                             return;
                         }
 
+                        if (candidates.Count > 1) SetMaintenanceStatus("请选择维护网卡。", false);
                         MaintenanceAdapter adapter = candidates.Count == 1 ? candidates[0] : SelectMaintenanceAdapter(candidates);
                         if (shuttingDown) return;
-                        if (adapter == null) { Finish(null, false); return; }
+                        if (adapter == null)
+                        {
+                            SetMaintenanceStatus("", false);
+                            Finish(null, false);
+                            return;
+                        }
                         if (!restoring || maintenanceAdapter == adapter.Id) maintenanceBinding = null;
-                        SetLocalStatus((restoring ? "正在还原 " : "正在检查 ") + adapter.Name + "。", false);
+                        maintenanceAdapterStatus.Text = "网卡：" + adapter.Name;
+                        tooltips.SetToolTip(maintenanceAdapterStatus, maintenanceAdapterStatus.Text);
+                        SetMaintenanceStatus(restoring ? "正在读取原网卡配置记录。" : "正在读取网卡 IPv4 配置。", false);
                         ThreadPool.QueueUserWorkItem(delegate
                         {
                             try
                             {
                                 string message;
                                 MaintenanceConnection binding = null;
-                                if (restoring) message = maintenanceNetwork.Restore(adapter);
-                                else binding = maintenanceNetwork.Configure(adapter, out message);
+                                Action<string> report = text => PostToUi(delegate { SetMaintenanceStatus(text, false); });
+                                if (restoring) message = maintenanceNetwork.Restore(adapter, report);
+                                else binding = maintenanceNetwork.Configure(adapter, report, out message);
                                 PostToUi(delegate
                                 {
                                     if (!restoring)
@@ -398,15 +416,29 @@ namespace SeccFirmwarePackager
                                         localPort.Text = MaintenanceNetwork.DevicePort.ToString();
                                     }
                                     else if (maintenanceAdapter == adapter.Id) maintenanceBinding = null;
-                                    Finish(message, false);
+                                    FinishMaintenance(adapter, message, false);
                                 });
                             }
-                            catch (Exception ex) { PostToUi(delegate { Finish(adapter.Name + "：" + ex.Message, true); }); }
+                            catch (Exception ex) { PostToUi(delegate { FinishMaintenance(adapter, ex.Message, true); }); }
                         });
                     });
                 }
-                catch (Exception ex) { PostToUi(delegate { Finish(ex.Message, true); }); }
+                catch (Exception ex) { PostToUi(delegate { FinishMaintenance(null, ex.Message, true); }); }
             });
+        }
+
+        private void SetMaintenanceStatus(string message, bool error)
+        {
+            maintenanceIpStatus.ForeColor = error ? UiColors.Error : UiColors.Muted;
+            maintenanceIpStatus.Text = message;
+            tooltips.SetToolTip(maintenanceIpStatus, message);
+        }
+
+        private void FinishMaintenance(MaintenanceAdapter adapter, string message, bool error)
+        {
+            SetMaintenanceStatus(message, error);
+            ReportResult(adapter == null ? message : adapter.Name + "：" + message, error);
+            Finish(null, false);
         }
 
         private MaintenanceAdapter SelectMaintenanceAdapter(IList<MaintenanceAdapter> candidates)
@@ -714,7 +746,7 @@ namespace SeccFirmwarePackager
                 finally { CloseConnection(connection); }
                 PostToUi(delegate
                 {
-                    readVersions.Text = "读取固件版本";
+                    readVersions.Text = "读取版本";
                     Finish(null, false);
                     ReportResult("读取固件版本：" + result, error);
                 });

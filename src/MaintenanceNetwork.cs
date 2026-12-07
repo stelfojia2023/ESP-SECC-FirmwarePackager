@@ -100,22 +100,25 @@ namespace SeccFirmwarePackager
             return system.ConnectedAdapters().Where(adapter => !restore || File.Exists(PathFor(adapter.Id))).ToList();
         }
 
-        internal MaintenanceConnection Configure(MaintenanceAdapter adapter, out string message)
+        internal MaintenanceConnection Configure(MaintenanceAdapter adapter, Action<string> report, out string message)
         {
             using (Mutex gate = LockAdapter(adapter.Id))
             {
                 try
                 {
                     Guid id = adapter.Id;
+                    string endpoint = DeviceAddress + ":" + DevicePort;
                     Ipv4Configuration configuration = system.ReadConfiguration(id);
                     foreach (IPAddress source in configuration.Sources)
                     {
+                        report("正在探测设备端口 " + endpoint + "，源 IPv4 " + source + "。");
                         if (!system.Probe(id, source)) continue;
-                        message = adapter.Name + " 已连通 " + DeviceAddress + ":" + DevicePort +
-                            "，沿用当前配置（" + source + "）。";
+                        message = "沿用现有地址 " + source + "，已连通 " + endpoint + "。";
                         return Connection(id, source);
                     }
 
+                    string temporary = TemporaryAddress + "/" + PrefixLength;
+                    report("正在检查临时地址 " + temporary + " 是否占用。");
                     Snapshot snapshot = ReadSnapshot(id);
                     MaintenanceAddressState state = system.ReadMaintenanceAddress(id, snapshot == null ? 0 : snapshot.Marker);
                     if (state == MaintenanceAddressState.OtherOwner || system.AddressInUseElsewhere(id))
@@ -123,8 +126,12 @@ namespace SeccFirmwarePackager
 
                     if (snapshot == null) snapshot = SaveSnapshot(id, configuration);
                     if (state == MaintenanceAddressState.Absent)
+                    {
+                        report("正在设置临时地址 " + temporary + "。");
                         system.AddAddress(id, snapshot.Marker);
+                    }
 
+                    report("正在检查临时地址 " + temporary + " 是否冲突。");
                     DateTime deadline = DateTime.UtcNow.AddSeconds(10);
                     do
                     {
@@ -138,12 +145,12 @@ namespace SeccFirmwarePackager
                         throw new InvalidOperationException("维护地址 " + TemporaryAddress + " 冲突，可一键还原。");
                     if (state != MaintenanceAddressState.Preferred)
                         throw new InvalidOperationException("维护地址未通过 Windows 地址冲突检测，可一键还原。");
+                    report("维护地址 " + temporary + " 已可用，正在探测设备端口 " + endpoint + "。");
                     if (!system.Probe(id, TemporaryAddress))
-                        throw new InvalidOperationException("已设置维护地址 " + TemporaryAddress + "/" + PrefixLength +
-                            "，所选网卡无法连接 " + DeviceAddress + ":" + DevicePort + "。可一键还原。");
+                        throw new InvalidOperationException("维护地址 " + temporary + " 已就绪，无法连接 " +
+                            endpoint + "。可一键还原。");
 
-                    message = adapter.Name + " 的 " + TemporaryAddress + "/" + PrefixLength + " 已连通 " +
-                        DeviceAddress + ":" + DevicePort + "。";
+                    message = "维护地址 " + temporary + " 已连通 " + endpoint + "。";
                     return Connection(id, TemporaryAddress);
                 }
                 finally { gate.ReleaseMutex(); }
@@ -155,7 +162,7 @@ namespace SeccFirmwarePackager
             return new MaintenanceConnection(id, (socket, device) => system.BeginConnect(socket, id, source, device));
         }
 
-        internal string Restore(MaintenanceAdapter adapter)
+        internal string Restore(MaintenanceAdapter adapter, Action<string> report)
         {
             using (Mutex gate = LockAdapter(adapter.Id))
             {
@@ -163,18 +170,32 @@ namespace SeccFirmwarePackager
                 {
                     Snapshot snapshot = ReadSnapshot(adapter.Id);
                     if (snapshot == null) throw new InvalidOperationException("所选网卡无可还原的原配置。");
+                    report("正在移除临时地址 " + TemporaryAddress + "。");
                     system.RemoveAddress(adapter.Id, snapshot.Marker);
                     MaintenanceAddressState state = system.ReadMaintenanceAddress(adapter.Id, snapshot.Marker);
+                    string removal = "临时地址 " + TemporaryAddress;
+                    bool toolAddressRemains = state != MaintenanceAddressState.Absent && state != MaintenanceAddressState.OtherOwner;
+                    if (state == MaintenanceAddressState.Absent) removal += " 已清除";
+                    else if (state == MaintenanceAddressState.OtherOwner) removal += " 由其他配置使用，已保留";
+                    else removal += " 仍存在";
+
+                    report(removal + "。正在核对原网卡配置。");
                     Ipv4Configuration actual = system.ReadConfiguration(adapter.Id);
                     Ipv4Configuration original = snapshot.Original;
-                    if ((state != MaintenanceAddressState.Absent && state != MaintenanceAddressState.OtherOwner) ||
-                        actual.Dhcp != original.Dhcp ||
-                        !new HashSet<string>(original.StaticAddresses).SetEquals(actual.StaticAddresses) ||
-                        (!original.Dhcp && !new HashSet<string>(original.Gateways).SetEquals(actual.Gateways)))
-                        throw new InvalidOperationException("网卡配置与原配置有差异，保留还原记录。");
+                    List<string> differences = new List<string>();
+                    if (actual.Dhcp != original.Dhcp) differences.Add("DHCP 状态");
+                    if (!new HashSet<string>(original.StaticAddresses).SetEquals(actual.StaticAddresses))
+                        differences.Add("静态 IPv4 地址");
+                    if (!original.Dhcp && !new HashSet<string>(original.Gateways).SetEquals(actual.Gateways))
+                        differences.Add("IPv4 网关");
+                    if (differences.Count != 0)
+                        throw new InvalidOperationException(removal + "。网卡配置与原配置有差异（" +
+                            String.Join("、", differences) + "），保留还原记录。");
+                    if (toolAddressRemains)
+                        throw new InvalidOperationException(removal + "，保留还原记录。");
 
                     File.Delete(PathFor(adapter.Id));
-                    return adapter.Name + (original.Dhcp ? " 已还原原 DHCP 配置。" : " 已还原原静态 IPv4 配置。");
+                    return removal + (original.Dhcp ? "。原 DHCP 配置核对通过。" : "。原静态 IPv4 配置核对通过。");
                 }
                 finally { gate.ReleaseMutex(); }
             }
