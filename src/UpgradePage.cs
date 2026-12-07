@@ -23,7 +23,6 @@ namespace SeccFirmwarePackager
         private readonly TextBox operationLog = new TextBox();
         private readonly Button start = new RaisedButton();
         private readonly Button continueButton = new RaisedButton();
-        private readonly Button stopUpgrade = new RaisedButton();
         private readonly Button readVersions = new RaisedButton();
         private readonly Button configureIp = new RaisedButton();
         private readonly Button restoreIp = new RaisedButton();
@@ -47,7 +46,6 @@ namespace SeccFirmwarePackager
         private readonly TableLayoutPanel upgradeActions = new TableLayoutPanel();
         private readonly TableLayoutPanel upgradeStages = CreateLayout(1);
         private readonly Label[] stageLabels = new Label[6];
-        private readonly Label stopHint = FieldLabel("协议未接入");
         private UpgradeStage completedStages;
         private bool upgradeInProgress;
         private bool showingTransferProgress;
@@ -190,19 +188,16 @@ namespace SeccFirmwarePackager
             start.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top; start.Margin = new Padding(3, 2, 3, 3);
             Style(start, true); start.Click += StartClicked;
             upgradeActions.Dock = DockStyle.Fill; upgradeActions.Margin = Padding.Empty;
-            upgradeActions.ColumnCount = 2; upgradeActions.RowCount = 2;
+            upgradeActions.ColumnCount = 2; upgradeActions.RowCount = 1;
             upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             // 40 px buttons need 45 px including their 2 px top and 3 px bottom margins.
             upgradeActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-            upgradeActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             upgradeActions.Controls.Add(start, 0, 0);
-            PrepareSecondaryButton(stopUpgrade, "StopUpgradeButton", "停止升级");
-            stopUpgrade.Size = start.Size; stopUpgrade.Margin = start.Margin;
-            stopUpgrade.Anchor = start.Anchor; stopUpgrade.Enabled = false;
-            upgradeActions.Controls.Add(stopUpgrade, 1, 0);
-            stopHint.Name = "StopUpgradeHint"; stopHint.TextAlign = ContentAlignment.MiddleCenter;
-            upgradeActions.Controls.Add(stopHint, 1, 1);
+            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取版本");
+            readVersions.Size = start.Size; readVersions.Margin = start.Margin; readVersions.Anchor = start.Anchor;
+            readVersions.Click += ReadFirmwareVersionsClicked;
+            upgradeActions.Controls.Add(readVersions, 1, 0);
             resultBody.Controls.Add(upgradeActions, 1, 0);
             upgradeStages.Name = "UpgradeStages"; upgradeStages.AccessibleName = "本地升级流程";
             upgradeStages.ColumnCount = stageLabels.Length;
@@ -229,9 +224,6 @@ namespace SeccFirmwarePackager
             Style(continueButton, false); continueButton.Click += ContinueClicked;
             resultBody.Controls.Add(continueButton, 1, 2);
             localActions.Dock = DockStyle.Fill; localActions.Margin = Padding.Empty; localActions.WrapContents = false;
-            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取固件版本");
-            readVersions.Size = new Size(180, 40); readVersions.Click += ReadFirmwareVersionsClicked;
-            localActions.Controls.Add(readVersions);
             PrepareSecondaryButton(endWait, "EndUpgradeWaitButton", "结束等待");
             endWait.Size = new Size(180, 40); endWait.Click += EndWaitClicked;
             tooltips.SetToolTip(endWait, "结束工具查询，设备可继续安装");
@@ -738,7 +730,7 @@ namespace SeccFirmwarePackager
                 finally { CloseConnection(connection); }
                 PostToUi(delegate
                 {
-                    readVersions.Text = "读取固件版本";
+                    readVersions.Text = "读取版本";
                     Finish(null, false);
                     ReportResult("读取固件版本：" + result, error);
                 });
