@@ -339,16 +339,23 @@ internal static class LocalUpgradeUiTests
             Packager.Build(targets, bundle);
             Drop(packagePath, bundle);
             WaitFor(delegate { return start.Enabled && packagePath.Text == bundle; }, "The selected package must be ready.");
-            int lines = VisibleLogLines(log);
-            Console.WriteLine("Upgrade log at {0} DPI with {1} selected targets (resumable task: {2}): {3} full visible body lines",
-                dpi, count, resumable, lines);
-            if (dpi == 96 && lines < 8)
-                throw new Exception("The default window must show eight log lines with a selected package and optional resumable task.");
             if (count != preview.Lines.Length || !preview.ReadOnly || !preview.Visible || preview.ScrollBars != ScrollBars.Vertical)
                 throw new Exception("Every selected target must remain accessible in the read-only package preview.");
-            preview.Focus(); preview.SelectionStart = preview.TextLength; preview.ScrollToCaret(); Application.DoEvents();
-            if (!preview.ClientRectangle.Contains(preview.GetPositionFromCharIndex(preview.TextLength - 1)))
-                throw new Exception("The package preview must allow scrolling to the final target.");
+            Size defaultSize = form.Size;
+            foreach (Size windowSize in new[] { defaultSize, form.MinimumSize })
+            {
+                form.Size = windowSize; Application.DoEvents();
+                int lines = VisibleLogLines(log);
+                Console.WriteLine("Upgrade log at {0} DPI, window {1} x {2}, with {3} selected targets (resumable task: {4}): {5} full visible body lines",
+                    dpi, form.Width, form.Height, count, resumable, lines);
+                if (dpi == 96 && lines < 8)
+                    throw new Exception("The upgrade window must show eight log lines with a selected package and optional resumable task.");
+                int lastLine = preview.GetFirstCharIndexFromLine(count - 1);
+                Point last = preview.GetPositionFromCharIndex(lastLine);
+                if (lastLine < 0 || last.Y < 0 || last.Y + preview.Font.Height > preview.ClientSize.Height)
+                    throw new Exception("All short target version lines must fit in the package preview.");
+            }
+            form.Size = defaultSize; Application.DoEvents();
             if (resumable && (!resume.Visible || !resume.Enabled || !task.Visible || task.Text != oldTask))
                 throw new Exception("Changing the candidate must keep the original task identifiable and resumable.");
         }
@@ -721,7 +728,7 @@ internal static class LocalUpgradeUiTests
                 if (!Find<Button>(form, "ContinueUpgradeButton").Visible ||
                     !Find<Label>(form, "UpgradeStatus").Text.Contains("已结束工具等待"))
                     throw new Exception("Ending observation lost the option to resume or misstated the result.");
-                AssertCompletedStages(form, 4, 100);
+                AssertCompletedStages(form, 4, 100, showCurrent: false);
                 if (!peer.Join(3000) || failure != null)
                     throw new Exception("Ending observation did not close just the query connection: " + failure);
                 return;
@@ -1397,7 +1404,7 @@ internal static class LocalUpgradeUiTests
             Find<Button>(form, "StartUpgradeButton").PerformClick();
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("设备报告本次任务失败"); },
                 "A device-reported failure must stop automatic waiting.");
-            AssertCompletedStages(form, 4, 100);
+            AssertCompletedStages(form, 4, 100, showCurrent: false);
             AssertStartLabel(form, false);
             if (!peer.Join(3000)) throw new Exception("The failure simulator did not finish.");
             if (!confirmed || extraQuery || failure != null || log.Text.Substring(before).Contains("版本核对通过"))
@@ -1899,7 +1906,7 @@ internal static class LocalUpgradeUiTests
                 return state.Contains("任务状态未知") && state.Contains("当前版本与目标一致") &&
                     state.Contains("本次任务结果未确认") && Find<Button>(form, "StartUpgradeButton").Enabled;
             }, "An unknown task with matching versions must end observation without claiming task success.");
-            AssertCompletedStages(form, 4, 100);
+            AssertCompletedStages(form, 4, 100, showCurrent: false);
             Button continueButton = Find<Button>(form, "ContinueUpgradeButton");
             if (!continueButton.Visible || !continueButton.Enabled)
                 throw new Exception("An unconfirmed task must remain available for manual re-query.");
@@ -1968,7 +1975,7 @@ internal static class LocalUpgradeUiTests
             StartTestUpgrade(form, first, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("等待超时"); },
                 "The first task did not time out while waiting.");
-            AssertCompletedStages(form, 4, 100);
+            AssertCompletedStages(form, 4, 100, showCurrent: false);
             AssertStartLabel(form, false);
             if (!Find<Button>(form, "ContinueUpgradeButton").Enabled)
                 throw new Exception("The first task must be resumable after timeout.");
@@ -2098,7 +2105,7 @@ internal static class LocalUpgradeUiTests
                     throw new Exception("Timeout must preserve the observed ended state and unresolved version check.");
                 if (disconnect && !status.Text.Contains("设备应答不完整或连接已关闭"))
                     throw new Exception("The timeout status must preserve the reason the version or task request failed.");
-                AssertCompletedStages(form, 5, 100);
+                AssertCompletedStages(form, 5, 100, showCurrent: false);
                 AssertStartLabel(form, false);
             }
             if (!disconnect && !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15"))

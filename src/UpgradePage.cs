@@ -120,13 +120,16 @@ namespace SeccFirmwarePackager
             Padding = new Padding(18, 4, 18, 14); Margin = Padding.Empty;
             ColumnCount = 1; RowCount = 4;
             ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 138));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 156));
             RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 148));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
             RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             SectionCard packageCard = Card("UpgradePackageCard");
             TableLayoutPanel packageBody = CreateLayout(3);
+            packageBody.ColumnCount = 2;
+            packageBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53));
+            packageBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47));
             packageBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             packageBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             packageBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -180,26 +183,33 @@ namespace SeccFirmwarePackager
             packageInfo.Dock = DockStyle.Fill; packageInfo.BorderStyle = BorderStyle.None; packageInfo.WordWrap = true;
             packageInfo.ScrollBars = ScrollBars.Vertical; packageInfo.BackColor = UiColors.Card; packageInfo.ForeColor = UiColors.Muted;
             packageInfo.AccessibleName = "升级文件内容";
-            packageBody.Controls.Add(packageInfo, 0, 2);
+            packageInfo.Margin = new Padding(12, 3, 3, 3);
+            packageBody.Controls.Add(packageInfo, 1, 0);
+            packageBody.SetRowSpan(packageInfo, 3);
             packageCard.Controls.Add(packageBody); Controls.Add(packageCard, 0, 0);
 
             SectionCard settingsCard = Card("UpgradeSettingsCard");
             settingsCard.Controls.Add(BuildLocalSettings()); Controls.Add(settingsCard, 0, 1);
 
             SectionCard resultCard = Card("UpgradeResultCard");
-            resultBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty, BackColor = Color.Transparent };
-            resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 372));
+            resultBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty, BackColor = Color.Transparent };
+            resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 558));
             resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
             resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            TableLayoutPanel statusBody = CreateLayout(2);
+            statusBody.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            statusBody.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             status.Name = "UpgradeStatus"; status.Dock = DockStyle.Fill; status.TextAlign = ContentAlignment.MiddleLeft;
             status.ForeColor = UiColors.Muted; status.AutoEllipsis = true; status.AccessibleName = "设备升级状态";
-            resultBody.Controls.Add(status, 0, 0);
+            status.Margin = new Padding(3, 0, 3, 0);
+            statusBody.Controls.Add(status, 0, 0);
+            resultBody.Controls.Add(statusBody, 0, 0);
             start.Name = "StartUpgradeButton"; start.Text = "开始升级"; start.Enabled = false; start.Size = new Size(180, 40);
             start.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top; start.Margin = new Padding(3, 2, 3, 3);
             Style(start, true); start.Click += StartClicked;
             upgradeActions.Dock = DockStyle.Fill; upgradeActions.Margin = Padding.Empty;
-            upgradeActions.ColumnCount = 2; upgradeActions.RowCount = 1;
+            upgradeActions.ColumnCount = 3; upgradeActions.RowCount = 1;
+            upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             // 40 px buttons need 45 px including their 2 px top and 3 px bottom margins.
@@ -247,7 +257,8 @@ namespace SeccFirmwarePackager
             lastTaskLabel.Name = "UpgradeLastTask"; lastTaskLabel.Dock = DockStyle.Fill;
             lastTaskLabel.ForeColor = UiColors.Muted; lastTaskLabel.AutoEllipsis = true;
             lastTaskLabel.TextAlign = ContentAlignment.MiddleLeft;
-            resultBody.Controls.Add(lastTaskLabel, 0, 2);
+            lastTaskLabel.Margin = status.Margin;
+            statusBody.Controls.Add(lastTaskLabel, 0, 1);
             continueButton.Name = "ContinueUpgradeButton"; continueButton.Text = "继续等待";
             continueButton.Size = new Size(180, 40); continueButton.Margin = new Padding(3, 2, 3, 3);
             continueButton.Anchor = AnchorStyles.Right | AnchorStyles.Top;
@@ -262,7 +273,7 @@ namespace SeccFirmwarePackager
             endWait.Size = continueButton.Size; endWait.Margin = continueButton.Margin; endWait.Click += EndWaitClicked;
             tooltips.SetToolTip(endWait, "结束工具查询，设备可继续安装");
             waitActions.Controls.Add(endWait);
-            resultBody.Controls.Add(waitActions, 1, 2);
+            upgradeActions.Controls.Add(waitActions, 2, 0);
             resultCard.Controls.Add(resultBody); Controls.Add(resultCard, 0, 2);
 
             TableLayoutPanel logBody = CreateLayout(2);
@@ -612,7 +623,11 @@ namespace SeccFirmwarePackager
         {
             ReleaseAdapter();
             busy = false;
-            upgradeInProgress = false;
+            if (upgradeInProgress)
+            {
+                upgradeInProgress = false;
+                ShowUpgradeStages(completedStages);
+            }
             if (observationCancellation != null)
             {
                 observationCancellation.Dispose();
