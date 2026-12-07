@@ -276,6 +276,8 @@ internal static class LocalUpgradeUiTests
 
     private static void CheckUpgradeLogLayout(string source, string work)
     {
+        string layoutWork = Path.Combine(work, "upgrade-log-layout");
+        Directory.CreateDirectory(layoutWork);
         using (MainForm form = new MainForm())
         {
             form.Show(); Application.DoEvents();
@@ -306,8 +308,8 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("Resizing and switching pages must retain the upgrade log entries in order.");
             Console.WriteLine("PASS resize and page switching preserve the upgrade log entries");
             form.Height = originalHeight; Application.DoEvents();
-            CheckSelectedPackageLogLayout(form, work, false);
-            CheckLostEndContinueAfterLookupFailure(form, source, work, true);
+            CheckSelectedPackageLogLayout(form, layoutWork, false);
+            CheckLostEndContinueAfterLookupFailure(form, source, layoutWork, true);
             form.Close();
         }
     }
