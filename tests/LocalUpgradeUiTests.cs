@@ -274,7 +274,7 @@ internal static class LocalUpgradeUiTests
         return count;
     }
 
-    private static void CheckUpgradeLogLayout()
+    private static void CheckUpgradeLogLayout(string source, string work)
     {
         using (MainForm form = new MainForm())
         {
@@ -305,7 +305,52 @@ internal static class LocalUpgradeUiTests
             if (log.Text != before)
                 throw new Exception("Resizing and switching pages must retain the upgrade log entries in order.");
             Console.WriteLine("PASS resize and page switching preserve the upgrade log entries");
+            form.Height = originalHeight; Application.DoEvents();
+            CheckSelectedPackageLogLayout(form, work, false);
+            CheckLostEndContinueAfterLookupFailure(form, source, work, true);
             form.Close();
+        }
+    }
+
+    private static void CheckSelectedPackageLogLayout(MainForm form, string work, bool resumable)
+    {
+        TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+        TextBox packagePath = Find<TextBox>(form, "UpgradePackagePath");
+        TextBox preview = Find<TextBox>(form, "UpgradePackageInfo");
+        Button start = Find<Button>(form, "StartUpgradeButton");
+        Button resume = Find<Button>(form, "ContinueUpgradeButton");
+        Label task = Find<Label>(form, "UpgradeLastTask");
+        string oldTask = task.Text;
+        float dpi;
+        using (Graphics graphics = form.CreateGraphics()) dpi = graphics.DpiY;
+        foreach (int count in new[] { 5, 6 })
+        {
+            FirmwareInput[] targets = new FirmwareInput[count];
+            for (int i = 0; i < count; i++)
+            {
+                FirmwareType type = (FirmwareType)(i + 1);
+                string path = Path.Combine(work, "layout-" + type + ".bin");
+                byte[] image = new byte[] { 1, 2, 3 };
+                File.WriteAllBytes(path, type == FirmwareType.M4 ? TestSupport.WithM4Header(image) : image);
+                targets[i] = new FirmwareInput { Type = type, Name = type.ToString(), Path = path,
+                    Version = type == FirmwareType.PLC ? "maya-4" : "V" + (i + 1) };
+            }
+            string bundle = Path.Combine(work, "layout-" + count + ".bin");
+            Packager.Build(targets, bundle);
+            Drop(packagePath, bundle);
+            WaitFor(delegate { return start.Enabled && packagePath.Text == bundle; }, "The selected package must be ready.");
+            int lines = VisibleLogLines(log);
+            Console.WriteLine("Upgrade log at {0} DPI with {1} selected targets (resumable task: {2}): {3} full visible body lines",
+                dpi, count, resumable, lines);
+            if (dpi == 96 && lines < 8)
+                throw new Exception("The default window must show eight log lines with a selected package and optional resumable task.");
+            if (count != preview.Lines.Length || !preview.ReadOnly || !preview.Visible || preview.ScrollBars != ScrollBars.Vertical)
+                throw new Exception("Every selected target must remain accessible in the read-only package preview.");
+            preview.Focus(); preview.SelectionStart = preview.TextLength; preview.ScrollToCaret(); Application.DoEvents();
+            if (!preview.ClientRectangle.Contains(preview.GetPositionFromCharIndex(preview.TextLength - 1)))
+                throw new Exception("The package preview must allow scrolling to the final target.");
+            if (resumable && (!resume.Visible || !resume.Enabled || !task.Visible || task.Text != oldTask))
+                throw new Exception("Changing the candidate must keep the original task identifiable and resumable.");
         }
     }
 
@@ -468,7 +513,7 @@ internal static class LocalUpgradeUiTests
         }
     }
 
-    private static void AssertCompletedStages(MainForm form, int count, int? percent = null)
+    private static void AssertCompletedStages(MainForm form, int count, int? percent = null, bool showCurrent = true)
     {
         string[] titles = { "包检验", "连接成功", "文件传输", "MD5校验", "安装完成", "版本核对" };
         for (int i = 1; i <= titles.Length; ++i)
@@ -477,10 +522,19 @@ internal static class LocalUpgradeUiTests
             if (!stage.Visible || stage.Text != titles[i - 1])
                 throw new Exception("Unexpected title for upgrade step " + i + ": " + stage.Text);
             Panel line = Find<Panel>(form, "UpgradeStageLine" + i);
-            string state = i <= count ? "已完成" : i == count + 1 ? "当前阶段" : "未开始";
-            Color lineColor = i <= count ? UiColors.Success : i == count + 1 ? UiColors.Blue : UiColors.Border;
+            bool current = showCurrent && i == count + 1;
+            string state = i <= count ? "已完成" : current ? "当前阶段" : "未开始";
+            Color lineColor = i <= count ? UiColors.Success : current ? UiColors.Blue : UiColors.Border;
             if (!line.Visible || line.BackColor != lineColor || stage.AccessibleName != titles[i - 1] + "，" + state)
                 throw new Exception("Unexpected stage indication for step " + i + " after " + count + " completed steps.");
+        }
+        for (int i = 1; i <= titles.Length; ++i)
+        {
+            Label marker = Find<Label>(form, "UpgradeStageState" + i);
+            string expected = i <= count ? "已完成" : showCurrent && i == count + 1 ? "当前" : "";
+            if (marker.Visible != (expected.Length != 0) || marker.Text != expected ||
+                (marker.Visible && !marker.Parent.ClientRectangle.Contains(marker.Bounds)))
+                throw new Exception("The stage must distinguish completed and current steps with visible text: " + titles[i - 1]);
         }
         Label ratio = Find<Label>(form, "UpgradeTransferPercent");
         if (ratio.Visible != percent.HasValue || (percent.HasValue && ratio.Text != percent.Value + "%"))
@@ -951,6 +1005,7 @@ internal static class LocalUpgradeUiTests
         int port = ((IPEndPoint)server.LocalEndpoint).Port;
         bool extraRequest = false;
         string failure = null;
+        ManualResetEventSlim rejectBegin = new ManualResetEventSlim();
         Thread peer = new Thread(delegate()
         {
             try
@@ -961,7 +1016,9 @@ internal static class LocalUpgradeUiTests
                     stream.ReadTimeout = 10000;
                     Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
-                    ReplyError(stream, ReadRequest(stream, 2), 4);
+                    Request begin = ReadRequest(stream, 2);
+                    if (!rejectBegin.Wait(10000)) throw new Exception("The UI did not reach the pending BEGIN.");
+                    ReplyError(stream, begin, 4);
                     stream.ReadTimeout = 1500;
                     try { extraRequest = stream.ReadByte() >= 0; }
                     catch (IOException) { }
@@ -975,16 +1032,20 @@ internal static class LocalUpgradeUiTests
             TextBoxBase log = Find<TextBoxBase>(form, "UpgradeOperationLog");
             int logStart = log.TextLength;
             StartTestUpgrade(form, candidate, port);
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("等待设备受理升级"); },
+                "The upgrade status must show that BEGIN is pending.");
+            AssertCompletedStages(form, 2, showCurrent: false);
+            rejectBegin.Set();
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("拔枪"); },
                 "A final BEGIN admission rejection must be shown.");
-            AssertCompletedStages(form, 2);
+            AssertCompletedStages(form, 2, showCurrent: false);
             string upgradeLog = log.Text.Substring(logStart);
             if (!upgradeLog.Contains("TCP 已连接") || upgradeLog.Contains("设备已受理升级"))
                 throw new Exception("The upgrade log must distinguish a TCP connection from a rejected BEGIN.");
             if (!peer.Join(3000) || failure != null || extraRequest)
                 throw new Exception("Data was sent after the device rejected BEGIN: " + failure);
         }
-        finally { server.Stop(); }
+        finally { rejectBegin.Set(); server.Stop(); }
     }
 
     private static void CheckCancelVersionConfirmation(MainForm form, string source, string work)
@@ -1225,7 +1286,7 @@ internal static class LocalUpgradeUiTests
         finally { server.Stop(); }
     }
 
-    private static void CheckLostEndContinueAfterLookupFailure(MainForm form, string source, string work)
+    private static void CheckLostEndContinueAfterLookupFailure(MainForm form, string source, string work, bool checkLayout = false)
     {
         string candidate = Path.Combine(work, "lost-end-lookup-unavailable.bin");
         File.Copy(source, candidate);
@@ -1280,6 +1341,7 @@ internal static class LocalUpgradeUiTests
             if (!resume.Visible || !resume.Enabled || status.Text.Contains("版本核对通过"))
                 throw new Exception("The unresolved END must offer manual continuation without claiming success.");
             if (server.Pending()) throw new Exception("Lookup must not resume before user confirmation.");
+            if (checkLayout) CheckSelectedPackageLogLayout(form, work, true);
             Interlocked.Exchange(ref manualResume, 1);
             resume.PerformClick();
             Button readVersions = Find<Button>(form, "ReadFirmwareVersionsButton");
@@ -1913,7 +1975,7 @@ internal static class LocalUpgradeUiTests
             StartTestUpgrade(form, second, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("拔枪"); },
                 "The new task's BEGIN rejection was not reported.");
-            AssertCompletedStages(form, 2);
+            AssertCompletedStages(form, 2, showCurrent: false);
             Button resume = Find<Button>(form, "ContinueUpgradeButton");
             if (!resume.Visible || !resume.Enabled || !Find<Label>(form, "UpgradeLastTask").Text.Contains("prior-task-A.bin"))
                 throw new Exception("A rejected new task must preserve the prior task's continue entry.");
@@ -2060,7 +2122,7 @@ internal static class LocalUpgradeUiTests
             public IPAddress Source = IPAddress.Parse("192.0.2.12");
             public uint AddressMarker;
             public MaintenanceAddressState State;
-            public bool ExistingReachable, TemporaryReachable, Duplicate, Interrupt;
+            public bool ExistingReachable, TemporaryReachable, Duplicate, Interrupt, ConfigurationUnreadable;
             public string Dns = "203.0.113.11";
         }
 
@@ -2081,6 +2143,7 @@ internal static class LocalUpgradeUiTests
         public Ipv4Configuration ReadConfiguration(Guid adapter)
         {
             Adapter device = Devices.Single(item => item.Id == adapter);
+            if (device.ConfigurationUnreadable) throw new IOException("网卡已断开");
             List<IPAddress> sources = new List<IPAddress> { device.Source };
             List<string> addresses = new List<string>(device.Addresses);
             if (device.State == MaintenanceAddressState.Preferred)
@@ -2287,6 +2350,34 @@ internal static class LocalUpgradeUiTests
         Console.WriteLine("PASS restore feedback: temporary IPv4 removal, configuration differences, retained record and successful recheck");
     }
 
+    private static void CheckMaintenanceRestoreReadFailure(string work)
+    {
+        MaintenanceFixture system = new MaintenanceFixture();
+        MaintenanceFixture.Adapter adapter = new MaintenanceFixture.Adapter { Name = "Service Ethernet" };
+        system.Devices.Add(adapter);
+        using (MainForm form = OpenMaintenancePage(system, Path.Combine(work, "maintenance-restore-read-failure")))
+        {
+            MaintenanceAction(form, false, "可一键还原");
+            system.BeforeRemove = delegate { adapter.ConfigurationUnreadable = true; };
+            Button restore = Find<Button>(form, "RestoreMaintenanceIpButton");
+            Label status = Find<Label>(form, "MaintenanceIpStatus");
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            int logStart = log.TextLength;
+            MaintenanceAction(form, true, "网卡已断开");
+            foreach (string outcome in new[] { "临时地址 192.168.198.51 已清除", "无法核对原网卡配置", "保留还原记录" })
+                if (!status.Text.Contains(outcome) || !log.Text.Substring(logStart).Contains(outcome))
+                    throw new Exception("Restore must keep the confirmed IPv4 removal, failed check and retry visible: " + outcome);
+            if (!restore.Enabled)
+                throw new Exception("An unreadable original configuration must leave the restore record available.");
+
+            system.BeforeRemove = null;
+            adapter.ConfigurationUnreadable = false;
+            MaintenanceAction(form, true, "原静态 IPv4 配置核对通过");
+            if (restore.Enabled) throw new Exception("A verified retry must clear the restore record.");
+        }
+        Console.WriteLine("PASS restore read error keeps confirmed address removal, retry record and successful recheck");
+    }
+
     private static void CheckMaintenanceIp(string package, string work)
     {
         string snapshots = Path.Combine(work, "maintenance-snapshots");
@@ -2427,7 +2518,7 @@ internal static class LocalUpgradeUiTests
             StartVersionConfirmationHelper();
             if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "upgrade-log-layout")
             {
-                CheckUpgradeLogLayout();
+                CheckUpgradeLogLayout(Path.GetFullPath(args[0]), work);
                 if (args.Length > 1 && args[1] == "upgrade-log-layout") return 0;
             }
             if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip-feedback")
@@ -2435,6 +2526,7 @@ internal static class LocalUpgradeUiTests
                 CheckMaintenanceFeedback(work);
                 CheckMaintenanceTemporaryFeedback(work);
                 CheckMaintenanceRestoreFeedback(work);
+                CheckMaintenanceRestoreReadFailure(work);
                 if (args.Length > 1 && args[1] == "maintenance-ip-feedback") return 0;
             }
             if (args.Length < 2 || String.IsNullOrEmpty(args[1]) || args[1] == "maintenance-ip")

@@ -180,7 +180,13 @@ namespace SeccFirmwarePackager
                     else removal += " 仍存在";
 
                     report(removal + "。正在核对原网卡配置。");
-                    Ipv4Configuration actual = system.ReadConfiguration(adapter.Id);
+                    Ipv4Configuration actual;
+                    try { actual = system.ReadConfiguration(adapter.Id); }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException(removal + "。无法核对原网卡配置：" +
+                            ex.Message + "，保留还原记录。", ex);
+                    }
                     Ipv4Configuration original = snapshot.Original;
                     List<string> differences = new List<string>();
                     if (actual.Dhcp != original.Dhcp) differences.Add("DHCP 状态");
