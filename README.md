@@ -2,9 +2,9 @@
 
 将 PFC、LLC、M4、PLC、ESP32、Secure Chip 中的 1～6 份固件打包成一个 BIN，支持查看包头和上传 FTP。
 
-源码版本：V0.0.18（开发构建）。本版调整设备升级页布局，并对齐 Secure Chip 固件输入框。最新正式版为 V0.0.16。
+源码版本：V0.0.18（发布构建）。本版调整设备升级页布局，并对齐 Secure Chip 固件输入框。
 
-[下载 V0.0.16 EXE](https://github.com/stelfojia2023/ESP-SECC-FirmwarePackager/releases/download/v0.0.16/FirmwarePackager.exe) · [下载测试 BIN](https://github.com/stelfojia2023/ESP-SECC-FirmwarePackager/raw/refs/heads/main/test-vectors/five-test-bins.zip) · [文档目录](docs/README.md)
+[下载 V0.0.18 EXE](https://github.com/stelfojia2023/ESP-SECC-FirmwarePackager/releases/download/v0.0.18/FirmwarePackager.exe) · [下载测试 BIN](https://github.com/stelfojia2023/ESP-SECC-FirmwarePackager/raw/refs/heads/main/test-vectors/five-test-bins.zip) · [文档目录](docs/README.md)
 
 支持 Windows 10/11 64 位，依赖系统的 .NET Framework 4.x。
 
