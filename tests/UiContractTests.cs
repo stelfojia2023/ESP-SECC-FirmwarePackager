@@ -654,25 +654,23 @@ internal static class UiContractTests
         CheckDirectLocalUpgrade(form);
         Assert(Find(form, "StartUpgradeButton").Enabled && Find(form, "UpgradeStatus").Text.Contains("准备本地升级"),
             "a valid package enables the local upgrade action");
-        Control stop = Find(form, "StopUpgradeButton");
-        Control stopHint = Find(form, "StopUpgradeHint");
+        Assert(Find(form, "StopUpgradeButton") == null && Find(form, "StopUpgradeHint") == null,
+            "the stop placeholder and protocol notice are absent");
         Control readVersions = Find(form, "ReadFirmwareVersionsButton");
-        Assert(stop.Visible && !stop.Enabled && stop.Text == "停止升级" && stopHint.Visible && stopHint.Text.Contains("协议未接入"),
-            "local stop is only a disabled placeholder with an explicit protocol notice");
         Control localStart = Find(form, "StartUpgradeButton");
-        Assert(localStart.Parent == stop.Parent && localStart.Top == stop.Top &&
-            stop.Left >= localStart.Right && stop.Left - localStart.Right <= 12,
-            "local start and stop are immediate horizontal neighbors");
+        Assert(localStart.Parent == readVersions.Parent && localStart.Top == readVersions.Top &&
+            readVersions.Left >= localStart.Right && readVersions.Left - localStart.Right <= 12,
+            "local start and read versions are immediate horizontal neighbors");
         Size mainActionSize = Find(form, "BuildButton").Size;
-        Assert(localStart.Size == mainActionSize && stop.Size == mainActionSize,
-            "local start and stop share main button size: " + localStart.Size + " / " + stop.Size + " vs " + mainActionSize);
+        Assert(localStart.Size == mainActionSize && readVersions.Size == mainActionSize,
+            "local start and read versions share main button size: " + localStart.Size + " / " + readVersions.Size + " vs " + mainActionSize);
         Assert(!Find(form, "UpgradeTransferProgress").Visible, "transfer bar is hidden until the device accepts an upgrade");
         Control stages = Find(form, "UpgradeStages");
         Assert(stages.Visible && stages.Controls.Count == 6, "local upgrade shows six stages");
         foreach (Control step in stages.Controls)
             Assert(step.Visible && stages.ClientRectangle.Contains(step.Bounds) &&
                 TextRenderer.MeasureText(step.Text, step.Font).Width <= step.Width, "upgrade stage fits: " + step.Text);
-        Assert(readVersions.Visible && readVersions.Enabled && readVersions.Text == "读取固件版本",
+        Assert(readVersions.Visible && readVersions.Enabled && readVersions.Text == "读取版本",
             "local read-only version control is available independently of start");
         Assert(file.ReadOnly && file.AllowDrop && Find(form, "UpgradePackageHint").AllowDrop, "upgrade BIN supports safe drag and selection");
         TextBox localIp = (TextBox)Find(form, "LocalDeviceIp");
