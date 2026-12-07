@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -13,7 +14,6 @@ namespace SeccFirmwarePackager
     internal sealed class UpgradePage : TableLayoutPanel
     {
         private readonly TextBox packagePath = new TextBox();
-        private readonly TextBox packageInfo = new TextBox();
         private readonly Label dragHint = new Label();
         private readonly Label status = new Label();
         private readonly Label transferPercent = new Label();
@@ -39,9 +39,6 @@ namespace SeccFirmwarePackager
         private readonly TextBox localIp = NewInput("LocalDeviceIp", "填写设备 IP 地址");
         private readonly TextBox localPort = NewInput("LocalDevicePort", "填写端口");
         private readonly ToolTip tooltips = new ToolTip();
-        private readonly TableLayoutPanel resultBody;
-        private readonly TableLayoutPanel upgradeActions = new TableLayoutPanel();
-        private readonly TableLayoutPanel upgradeStages = CreateLayout(2);
         private readonly StageDisplay[] stages =
         {
             new StageDisplay(UpgradeStage.Package, "包检验"),
@@ -86,12 +83,40 @@ namespace SeccFirmwarePackager
             public readonly UpgradeStage Stage;
             public readonly Label Title;
             public readonly Label State = FieldLabel("");
-            public readonly Panel Line = new Panel { Dock = DockStyle.Fill };
+            public readonly Panel Line = new StageBar();
 
             public StageDisplay(UpgradeStage stage, string title)
             {
                 Stage = stage;
                 Title = FieldLabel(title);
+            }
+        }
+
+        private sealed class StageBar : Panel
+        {
+            public StageBar()
+            {
+                Dock = DockStyle.Fill;
+                Margin = new Padding(4, 0, 4, 0);
+                BackColor = Color.Transparent;
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                float diameter = ClientSize.Height;
+                if (diameter < 2 || ClientSize.Width < diameter) return;
+                using (GraphicsPath shape = new GraphicsPath())
+                using (SolidBrush fill = new SolidBrush(ForeColor))
+                {
+                    shape.AddArc(0, 0, diameter, diameter, 90, 180);
+                    shape.AddArc(ClientSize.Width - diameter, 0, diameter, diameter, 270, 180);
+                    shape.CloseFigure();
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    e.Graphics.FillPath(fill, shape);
+                }
             }
         }
 
@@ -120,19 +145,39 @@ namespace SeccFirmwarePackager
             Padding = new Padding(18, 4, 18, 14); Margin = Padding.Empty;
             ColumnCount = 1; RowCount = 4;
             ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 156));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 116));
-            RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 134));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 178));
             RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             SectionCard packageCard = Card("UpgradePackageCard");
-            TableLayoutPanel packageBody = CreateLayout(3);
-            packageBody.ColumnCount = 2;
-            packageBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53));
-            packageBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47));
-            packageBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            packageCard.Controls.Add(BuildPackageSelection()); Controls.Add(packageCard, 0, 0);
+
+            SectionCard settingsCard = Card("UpgradeSettingsCard");
+            settingsCard.Controls.Add(BuildLocalSettings()); Controls.Add(settingsCard, 0, 1);
+
+            SectionCard resultCard = Card("UpgradeResultCard");
+            resultCard.Controls.Add(BuildUpgradeProgress()); Controls.Add(resultCard, 0, 2);
+
+            TableLayoutPanel logBody = CreateLayout(2);
+            logBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            logBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            logBody.Controls.Add(Title("升级日志"), 0, 0);
+            operationLog.Name = "UpgradeOperationLog"; operationLog.AccessibleName = "升级日志";
+            operationLog.Dock = DockStyle.Fill; operationLog.Multiline = true; operationLog.ReadOnly = true;
+            operationLog.ScrollBars = ScrollBars.Vertical; operationLog.BackColor = UiColors.Field;
+            operationLog.ForeColor = UiColors.Ink;
+            logBody.Controls.Add(operationLog, 0, 1);
+            logCard.Controls.Add(logBody); Controls.Add(logCard, 0, 3);
+            SetLocalStatus("准备本地升级。", false);
+            UpdateStart();
+        }
+
+        private TableLayoutPanel BuildPackageSelection()
+        {
+            TableLayoutPanel packageBody = CreateLayout(2);
+            packageBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             packageBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            packageBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             packageBody.Controls.Add(Title("升级文件"), 0, 0);
 
             packagePath.Name = "UpgradePackagePath"; packagePath.AccessibleName = "升级 BIN 文件";
@@ -179,50 +224,33 @@ namespace SeccFirmwarePackager
             pathLine.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             pathLine.Controls.Add(pathField, 0, 0); pathLine.Controls.Add(browse, 1, 0);
             packageBody.Controls.Add(pathLine, 0, 1);
-            packageInfo.Name = "UpgradePackageInfo"; packageInfo.Multiline = true; packageInfo.ReadOnly = true;
-            packageInfo.Dock = DockStyle.Fill; packageInfo.BorderStyle = BorderStyle.None; packageInfo.WordWrap = true;
-            packageInfo.ScrollBars = ScrollBars.Vertical; packageInfo.BackColor = UiColors.Card; packageInfo.ForeColor = UiColors.Muted;
-            packageInfo.AccessibleName = "升级文件内容";
-            packageInfo.Margin = new Padding(12, 3, 3, 3);
-            packageBody.Controls.Add(packageInfo, 1, 0);
-            packageBody.SetRowSpan(packageInfo, 3);
-            packageCard.Controls.Add(packageBody); Controls.Add(packageCard, 0, 0);
+            return packageBody;
+        }
 
-            SectionCard settingsCard = Card("UpgradeSettingsCard");
-            settingsCard.Controls.Add(BuildLocalSettings()); Controls.Add(settingsCard, 0, 1);
-
-            SectionCard resultCard = Card("UpgradeResultCard");
-            resultBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty, BackColor = Color.Transparent };
-            resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); resultBody.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 558));
-            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            TableLayoutPanel statusBody = CreateLayout(2);
-            statusBody.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            statusBody.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        private TableLayoutPanel BuildUpgradeProgress()
+        {
+            TableLayoutPanel resultBody = CreateLayout(4);
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            resultBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
+            resultBody.Controls.Add(Title("升级进度"), 0, 0);
             status.Name = "UpgradeStatus"; status.Dock = DockStyle.Fill; status.TextAlign = ContentAlignment.MiddleLeft;
             status.ForeColor = UiColors.Muted; status.AutoEllipsis = true; status.AccessibleName = "设备升级状态";
             status.Margin = new Padding(3, 0, 3, 0);
-            statusBody.Controls.Add(status, 0, 0);
-            resultBody.Controls.Add(statusBody, 0, 0);
-            start.Name = "StartUpgradeButton"; start.Text = "开始升级"; start.Enabled = false; start.Size = new Size(180, 40);
-            start.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top; start.Margin = new Padding(3, 2, 3, 3);
-            Style(start, true); start.Click += StartClicked;
-            upgradeActions.Dock = DockStyle.Fill; upgradeActions.Margin = Padding.Empty;
-            upgradeActions.ColumnCount = 3; upgradeActions.RowCount = 1;
-            upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
-            upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
-            upgradeActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
-            // 40 px buttons need 45 px including their 2 px top and 3 px bottom margins.
-            upgradeActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-            upgradeActions.Controls.Add(start, 0, 0);
-            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取版本");
-            readVersions.Size = start.Size; readVersions.Margin = start.Margin; readVersions.Anchor = start.Anchor;
-            readVersions.Click += ReadFirmwareVersionsClicked;
-            upgradeActions.Controls.Add(readVersions, 1, 0);
-            resultBody.Controls.Add(upgradeActions, 1, 0);
+            resultBody.Controls.Add(status, 0, 1);
+            resultBody.Controls.Add(BuildUpgradeStages(), 0, 2);
+            resultBody.Controls.Add(BuildUpgradeActions(), 0, 3);
+            return resultBody;
+        }
+
+        private TableLayoutPanel BuildUpgradeStages()
+        {
+            TableLayoutPanel upgradeStages = CreateLayout(3);
             upgradeStages.Name = "UpgradeStages"; upgradeStages.AccessibleName = "本地升级流程";
             upgradeStages.ColumnCount = stages.Length;
-            upgradeStages.RowStyles.Add(new RowStyle(SizeType.Absolute, 7));
+            upgradeStages.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            upgradeStages.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
             upgradeStages.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             transferPercent.Name = "UpgradeTransferPercent";
             transferPercent.AutoSize = true;
@@ -246,48 +274,52 @@ namespace SeccFirmwarePackager
                 caption.Controls.Add(stage.Title);
                 if (stage.Stage == UpgradeStage.Transfer) caption.Controls.Add(transferPercent);
                 stage.State.Name = "UpgradeStageState" + (i + 1);
-                stage.State.AutoSize = true;
-                stage.State.Dock = DockStyle.None;
-                stage.State.Margin = new Padding(4, 0, 0, 0);
-                caption.Controls.Add(stage.State);
+                stage.State.TextAlign = ContentAlignment.TopCenter;
+                stage.State.Margin = Padding.Empty;
                 upgradeStages.Controls.Add(caption, i, 1);
+                upgradeStages.Controls.Add(stage.State, i, 2);
             }
             ShowUpgradeStages(UpgradeStage.None);
-            resultBody.Controls.Add(upgradeStages, 0, 1); resultBody.SetColumnSpan(upgradeStages, 2);
+            return upgradeStages;
+        }
+
+        private TableLayoutPanel BuildUpgradeActions()
+        {
+            TableLayoutPanel actions = CreateLayout(1);
+            actions.ColumnCount = 4;
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
+            actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            start.Name = "StartUpgradeButton"; start.Text = "开始升级"; start.Enabled = false; start.Size = new Size(180, 40);
+            start.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top; start.Margin = new Padding(3, 2, 3, 3);
+            Style(start, true); start.Click += StartClicked;
+            actions.Controls.Add(start, 2, 0);
+            PrepareSecondaryButton(readVersions, "ReadFirmwareVersionsButton", "读取版本");
+            readVersions.Size = start.Size; readVersions.Margin = start.Margin; readVersions.Anchor = start.Anchor;
+            readVersions.Click += ReadFirmwareVersionsClicked;
+            actions.Controls.Add(readVersions, 3, 0);
             lastTaskLabel.Name = "UpgradeLastTask"; lastTaskLabel.Dock = DockStyle.Fill;
             lastTaskLabel.ForeColor = UiColors.Muted; lastTaskLabel.AutoEllipsis = true;
             lastTaskLabel.TextAlign = ContentAlignment.MiddleLeft;
-            lastTaskLabel.Margin = status.Margin;
-            statusBody.Controls.Add(lastTaskLabel, 0, 1);
+            lastTaskLabel.Margin = new Padding(8, 0, 8, 0);
+            actions.Controls.Add(lastTaskLabel, 1, 0);
             continueButton.Name = "ContinueUpgradeButton"; continueButton.Text = "继续等待";
-            continueButton.Size = new Size(180, 40); continueButton.Margin = new Padding(3, 2, 3, 3);
-            continueButton.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+            continueButton.Size = start.Size; continueButton.Margin = start.Margin;
             Style(continueButton, false); continueButton.Click += ContinueClicked;
             FlowLayoutPanel waitActions = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false,
-                FlowDirection = FlowDirection.RightToLeft, BackColor = Color.Transparent
+                BackColor = Color.Transparent
             };
             waitActions.Controls.Add(continueButton);
             PrepareSecondaryButton(endWait, "EndUpgradeWaitButton", "结束等待");
             endWait.Size = continueButton.Size; endWait.Margin = continueButton.Margin; endWait.Click += EndWaitClicked;
             tooltips.SetToolTip(endWait, "结束工具查询，设备可继续安装");
             waitActions.Controls.Add(endWait);
-            upgradeActions.Controls.Add(waitActions, 2, 0);
-            resultCard.Controls.Add(resultBody); Controls.Add(resultCard, 0, 2);
-
-            TableLayoutPanel logBody = CreateLayout(2);
-            logBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-            logBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            logBody.Controls.Add(Title("升级日志"), 0, 0);
-            operationLog.Name = "UpgradeOperationLog"; operationLog.AccessibleName = "升级日志";
-            operationLog.Dock = DockStyle.Fill; operationLog.Multiline = true; operationLog.ReadOnly = true;
-            operationLog.ScrollBars = ScrollBars.Vertical; operationLog.BackColor = UiColors.Field;
-            operationLog.ForeColor = UiColors.Ink;
-            logBody.Controls.Add(operationLog, 0, 1);
-            logCard.Controls.Add(logBody); Controls.Add(logCard, 0, 3);
-            SetLocalStatus("准备本地升级。", false);
-            UpdateStart();
+            actions.Controls.Add(waitActions, 0, 0);
+            return actions;
         }
 
         private static SectionCard Card(string name)
@@ -332,21 +364,23 @@ namespace SeccFirmwarePackager
 
         private TableLayoutPanel BuildLocalSettings()
         {
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 3, Margin = Padding.Empty, BackColor = Color.Transparent };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            TableLayoutPanel layout = CreateLayout(4);
+            layout.ColumnCount = 4;
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 268));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
             localIp.Text = MaintenanceNetwork.DeviceAddress.ToString();
             localPort.Text = MaintenanceNetwork.DevicePort.ToString();
             layout.Controls.Add(FieldLabel("设备 IP"), 0, 0);
             layout.Controls.Add(new SoftField(localIp, false) { Dock = DockStyle.Fill }, 1, 0);
-            layout.Controls.Add(FieldLabel("端口"), 2, 0);
-            layout.Controls.Add(new SoftField(localPort, false) { Dock = DockStyle.Fill }, 3, 0);
-            timeoutSettings.Name = "UpgradeTimeoutSettings"; timeoutSettings.Text = "超时设置";
-            timeoutSettings.Dock = DockStyle.Fill; Style(timeoutSettings, false);
+            layout.Controls.Add(FieldLabel("端口"), 0, 1);
+            layout.Controls.Add(new SoftField(localPort, false) { Dock = DockStyle.Fill }, 1, 1);
+            PrepareSecondaryButton(timeoutSettings, "UpgradeTimeoutSettings", "超时设置");
             timeoutSettings.Click += delegate
             {
                 if (busy) return;
@@ -357,28 +391,30 @@ namespace SeccFirmwarePackager
                     operationTimeoutMs = dialog.OperationMs; waitTimeoutMs = dialog.WaitMs;
                 }
             };
-            layout.Controls.Add(timeoutSettings, 4, 0);
-            TableLayoutPanel networkActions = CreateLayout(1);
-            networkActions.ColumnCount = 3;
-            networkActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
-            networkActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
-            networkActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            TableLayoutPanel networkActions = CreateLayout(3);
             PrepareSecondaryButton(configureIp, "ConfigureMaintenanceIpButton", "一键配 IP");
             PrepareSecondaryButton(restoreIp, "RestoreMaintenanceIpButton", "一键还原");
-            configureIp.Size = restoreIp.Size = new Size(124, 30);
             configureIp.Click += delegate { ChangeMaintenanceIp(false); };
             restoreIp.Click += delegate { ChangeMaintenanceIp(true); };
-            networkActions.Controls.Add(configureIp, 0, 0);
-            networkActions.Controls.Add(restoreIp, 1, 0);
+            Button[] buttons = { configureIp, restoreIp, timeoutSettings };
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                networkActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+                buttons[i].Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+                buttons[i].Height = 30;
+                buttons[i].Margin = new Padding(3, 2, 3, 3);
+                networkActions.Controls.Add(buttons[i], 0, i);
+            }
+            layout.Controls.Add(networkActions, 3, 0);
+            layout.SetRowSpan(networkActions, 4);
             maintenanceAdapterStatus.Name = "MaintenanceAdapterStatus";
             maintenanceAdapterStatus.AutoEllipsis = true;
-            networkActions.Controls.Add(maintenanceAdapterStatus, 2, 0);
-            layout.Controls.Add(networkActions, 0, 1);
-            layout.SetColumnSpan(networkActions, 5);
+            layout.Controls.Add(maintenanceAdapterStatus, 0, 2);
+            layout.SetColumnSpan(maintenanceAdapterStatus, 3);
             maintenanceIpStatus.Name = "MaintenanceIpStatus";
             maintenanceIpStatus.AutoEllipsis = true;
-            layout.Controls.Add(maintenanceIpStatus, 0, 2);
-            layout.SetColumnSpan(maintenanceIpStatus, 5);
+            layout.Controls.Add(maintenanceIpStatus, 0, 3);
+            layout.SetColumnSpan(maintenanceIpStatus, 3);
             return layout;
         }
 
@@ -514,7 +550,6 @@ namespace SeccFirmwarePackager
 
         private void UpdateResumeLayout()
         {
-            if (resultBody == null) return;
             bool show = lastTask != null &&
                 (canResume || selectionRevision != lastTask.CandidateRevision);
             lastTaskLabel.Visible = show;
@@ -656,21 +691,24 @@ namespace SeccFirmwarePackager
         private void ShowUpgradeStages(UpgradeStage completed)
         {
             completedStages = completed;
-            bool findCurrent = upgradeInProgress;
+            bool firstIncomplete = true;
+            bool awaitingConfirmation = !upgradeInProgress && canResume && lastTask != null &&
+                completed == lastTask.CompletedStages && (completed & UpgradeStage.Validation) != 0;
             foreach (StageDisplay stage in stages)
             {
                 bool done = (completed & stage.Stage) != 0;
-                bool current = !done && findCurrent && (stage.Stage != UpgradeStage.Transfer || transferStarted);
-                if (!done) findCurrent = false;
-                string stageState = done ? "已完成" : current ? "当前阶段" : "未开始";
+                bool current = !done && firstIncomplete && upgradeInProgress &&
+                    (stage.Stage != UpgradeStage.Transfer || transferStarted);
+                bool awaiting = !done && firstIncomplete && awaitingConfirmation;
+                if (!done) firstIncomplete = false;
+                string stageState = done ? "已完成" : current ? "当前阶段" : awaiting ? "待确认" : "未开始";
                 stage.Title.AccessibleName = stage.Title.Text + "，" + stageState;
                 tooltips.SetToolTip(stage.Title, stage.Title.AccessibleName);
-                Color textColor = done ? UiColors.Success : current ? UiColors.Ink : UiColors.Muted;
-                stage.Title.ForeColor = stage.State.ForeColor = textColor;
-                stage.State.Text = done ? "已完成" : current ? "当前" : "";
-                stage.State.Visible = done || current;
-                stage.Line.BackColor = done ? UiColors.Success : current ? UiColors.Blue : UiColors.Border;
-                stage.Line.Margin = new Padding(4, current ? 0 : 2, 4, current ? 0 : 2);
+                Color textColor = done || current || awaiting ? UiColors.Ink : UiColors.Muted;
+                stage.Title.ForeColor = textColor;
+                stage.State.ForeColor = done ? UiColors.Success : UiColors.Muted;
+                stage.State.Text = stageState;
+                stage.Line.ForeColor = done ? UiColors.Success : current ? UiColors.Blue : UiColors.Border;
                 if (stage.Stage == UpgradeStage.Transfer) transferPercent.ForeColor = textColor;
             }
         }
@@ -708,12 +746,17 @@ namespace SeccFirmwarePackager
 
         private void ReportResult(string message, bool error)
         {
+            AppendOperationLog(message);
+            Action<string, bool> handler = ResultReported;
+            if (handler != null) handler(message, error);
+        }
+
+        private void AppendOperationLog(string message)
+        {
             operationLog.AppendText("[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + "] " +
                 message.Replace("\r\n", "；").Replace("\n", "；").TrimEnd('\r') + Environment.NewLine);
             operationLog.SelectionStart = operationLog.TextLength;
             operationLog.ScrollToCaret();
-            Action<string, bool> handler = ResultReported;
-            if (handler != null) handler(message, error);
         }
 
         private static string VersionText(LupVersion version)
@@ -790,22 +833,6 @@ namespace SeccFirmwarePackager
                     ReportResult("读取固件版本：" + result, error);
                 });
             });
-        }
-
-        private void DisplayVersions(PackageReport report, IList<LupVersion> versions, IList<LupVersion> before)
-        {
-            StringBuilder text = new StringBuilder();
-            for (int i = 0; i < report.Entries.Count; i++)
-            {
-                if (i > 0) text.Append("\r\n");
-                FirmwareEntry entry = report.Entries[i];
-                LupVersion version = versions[i];
-                text.Append(Packager.DisplayName(entry.Type)).Append("  目标：").Append(entry.Version);
-                if (before != null) text.Append("  升级前：").Append(VersionText(before[i]));
-                text.Append("  当前：").Append(VersionText(version));
-            }
-            packageInfo.ForeColor = UiColors.Ink;
-            SetInfo(text.ToString());
         }
 
         private static List<LupVersion> ReadVersions(Lup1Connection connection, PackageReport report, int timeoutMs)
@@ -923,8 +950,6 @@ namespace SeccFirmwarePackager
                         {
                             observed.Latest = versions;
                             LogVersionComparison(observed, versions);
-                            if (selectionRevision == observed.CandidateRevision)
-                                DisplayVersions(snapshot.Report, versions, observed.Before);
                             UpdateResumeLayout();
                             SetLocalStatus(description, false);
                             if (lastObservedStatus != description)
@@ -1136,13 +1161,13 @@ namespace SeccFirmwarePackager
                         if (IsDisposed || !IsHandleCreated) return;
                         Invoke(new Action(delegate
                         {
-                            DisplayVersions(snapshot.Report, before, null);
                             StringBuilder details = new StringBuilder();
                             for (int i = 0; i < snapshot.Report.Entries.Count; i++)
                             {
                                 FirmwareEntry entry = snapshot.Report.Entries[i];
                                 details.AppendLine(Packager.DisplayName(entry.Type) + "  目标：" + entry.Version + "  升级前：" + VersionText(before[i]));
                             }
+                            AppendOperationLog("设备升级前版本：" + details.ToString().TrimEnd());
                             string message = "目标设备：" + endpoint + "\r\n设备升级前版本：\r\n" + details +
                                 "\r\n升级前版本相同或未知时，版本一致不能证明本次重新写入。确定发送？";
                             approved = MessageBox.Show(FindForm(), message, "确认设备版本", MessageBoxButtons.YesNo,
@@ -1281,29 +1306,29 @@ namespace SeccFirmwarePackager
             selectionRevision++;
             candidateValid = false;
             UpdateStart();
-            packageInfo.ForeColor = UiColors.Error;
-            SetInfo(text);
             if (report) ReportResult("升级文件：" + text, true);
         }
 
-        private void SetInfo(string text)
+        private static string PackageSelectionMessage(string title, string path, PackageReport report)
         {
-            packageInfo.Text = text;
-            tooltips.SetToolTip(packageInfo, text);
+            StringBuilder message = new StringBuilder(title).Append(Path.GetFileName(path)).Append("；包检验通过，目标版本：");
+            for (int i = 0; i < report.Entries.Count; i++)
+            {
+                if (i > 0) message.Append(" / ");
+                FirmwareEntry entry = report.Entries[i];
+                message.Append(Packager.DisplayName(entry.Type)).Append(' ').Append(entry.Version);
+            }
+            return message.ToString();
         }
 
-        private void DisplayReport(PackageReport report)
+        private void AcceptSelectedPackage(string path, PackageReport report, bool generated)
         {
-            StringBuilder info = new StringBuilder();
-            foreach (FirmwareEntry entry in report.Entries)
-            {
-                if (info.Length > 0) info.Append("\r\n");
-                info.Append(Packager.DisplayName(entry.Type)).Append("    ").Append(entry.Version);
-            }
-            packageInfo.ForeColor = UiColors.Ink;
-            SetInfo(info.ToString());
             candidateValid = true;
             UpdateStart();
+            string title = generated ? "已关联新生成的升级文件：" : "已选择升级文件：";
+            string message = PackageSelectionMessage(title, path, report);
+            if (generated) AppendOperationLog(message);
+            else ReportResult(message, false);
         }
 
         internal void UseGeneratedPackage(string path, PackageReport report)
@@ -1315,7 +1340,7 @@ namespace SeccFirmwarePackager
             }
             selectionRevision++;
             packagePath.Text = path;
-            DisplayReport(report);
+            AcceptSelectedPackage(path, report, true);
         }
 
         private void SelectPackage(string path)
@@ -1329,8 +1354,6 @@ namespace SeccFirmwarePackager
                 string fullPath = Path.GetFullPath(path);
                 packagePath.Text = fullPath;
                 int revision = ++selectionRevision;
-                packageInfo.ForeColor = UiColors.Muted;
-                SetInfo("正在校验联合包。");
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     try
@@ -1339,10 +1362,7 @@ namespace SeccFirmwarePackager
                         PostToUi(delegate
                         {
                             if (revision == selectionRevision)
-                            {
-                                DisplayReport(report);
-                                ReportResult("已选择升级文件：" + fullPath, false);
-                            }
+                                AcceptSelectedPackage(fullPath, report, false);
                         });
                     }
                     catch (Exception ex)

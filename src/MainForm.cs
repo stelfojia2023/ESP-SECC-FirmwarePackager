@@ -445,7 +445,7 @@ namespace SeccFirmwarePackager
             {
                 AppendResult(message, error ? UiColors.Error : UiColors.Ink);
             };
-            Text = "打包工具 · V0.0.17"; Name = "MainForm";
+            Text = "打包工具 · V0.0.18"; Name = "MainForm";
             MinimumSize = new Size(1100, 720);
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Max(1100, Math.Min(1320, work.Width - 24)), Math.Max(720, Math.Min(792, work.Height - 24)));
@@ -503,7 +503,7 @@ namespace SeccFirmwarePackager
                 Control[] c = new Control[7]; for (int n = 0; n < 7; n++) c[n] = staging.GetControlFromPosition(n, 1);
                 SectionCard card = new SectionCard { Name = "FirmwareCard_" + types[i], Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 6), Padding = new Padding(12, 8, 12, 10) };
                 TableLayoutPanel item = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Margin = Padding.Empty, BackColor = Color.Transparent };
-                item.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, types[i] == FirmwareType.SecureChip ? 118 : 94));
+                item.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
                 item.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); item.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 item.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
                 item.RowStyles.Add(new RowStyle(SizeType.Percent, 50)); item.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
@@ -513,6 +513,11 @@ namespace SeccFirmwarePackager
                 item.Controls.Add(c[2], 3, 0); item.Controls.Add(c[3], 3, 1);
                 item.Controls.Add(c[4], 1, 1); item.Controls.Add(c[5], 2, 1);
                 string label = Packager.DisplayName(types[i]);
+                if (types[i] == FirmwareType.SecureChip)
+                {
+                    c[0].Text = "Secure\r\nChip";
+                    c[0].AccessibleName = label;
+                }
                 ConfigureIcon((Button)c[2], "folder", "选择 " + label + " 固件");
                 ConfigureIcon((Button)c[3], "clear", "清除 " + label + " 选择（不删除文件）");
                 rows[i].PathBox.AccessibleName = label + " 固件路径";
@@ -806,6 +811,7 @@ namespace SeccFirmwarePackager
             row.Type = type;
             rows.Add(row);
             Label label = new Label();
+            label.Name = "FirmwareType_" + type;
             label.Text = Packager.DisplayName(type);
             label.Dock = DockStyle.Fill;
             label.Margin = new Padding(4, 4, 8, 4);

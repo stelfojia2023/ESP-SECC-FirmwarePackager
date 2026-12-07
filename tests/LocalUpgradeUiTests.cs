@@ -122,13 +122,12 @@ internal static class LocalUpgradeUiTests
 
     private static void Drop(Control target, string path)
     {
+        TextBox log = target.Name == "UpgradePackagePath" ? Find<TextBox>(target.FindForm(), "UpgradeOperationLog") : null;
+        int logLength = log == null ? 0 : log.TextLength;
         DropWithoutPump(target, path);
         Application.DoEvents();
-        if (target.Name == "UpgradePackagePath")
-        {
-            TextBox info = Find<TextBox>(target.FindForm(), "UpgradePackageInfo");
-            WaitFor(delegate { return !info.Text.Contains("正在校验联合包"); }, "Package validation did not finish.");
-        }
+        if (log != null)
+            WaitFor(delegate { return log.TextLength > logLength; }, "Package validation did not report a result.");
     }
 
     private static void WaitFor(Func<bool> condition, string message)
@@ -145,7 +144,6 @@ internal static class LocalUpgradeUiTests
     private static void CheckReadFirmwareVersionsWithoutPackage(MainForm form, bool mixedResults)
     {
         TextBox path = Find<TextBox>(form, "UpgradePackagePath");
-        TextBox info = Find<TextBox>(form, "UpgradePackageInfo");
         TextBox ip = Find<TextBox>(form, "LocalDeviceIp");
         TextBox portBox = Find<TextBox>(form, "LocalDevicePort");
         Label status = Find<Label>(form, "UpgradeStatus");
@@ -160,7 +158,7 @@ internal static class LocalUpgradeUiTests
         if (form.Controls.Find("StopUpgradeButton", true).Length != 0 ||
             form.Controls.Find("StopUpgradeHint", true).Length != 0)
             throw new Exception("The stop placeholder must be removed.");
-        string oldIp = ip.Text, oldPort = portBox.Text, oldInfo = info.Text, oldStatus = status.Text;
+        string oldIp = ip.Text, oldPort = portBox.Text, oldStatus = status.Text;
         if (path.Text.Length != 0 || start.Enabled || !read.Enabled)
             throw new Exception("An empty local package must allow reading versions and keep start disabled.");
 
@@ -211,7 +209,7 @@ internal static class LocalUpgradeUiTests
                 new[] { "PFC：V1", "LLC：V2", "M4：V3", "PLC：V4", "ESP32：V5" };
             if (!report.Contains(endpoint.ToString()) || !expectedResults.All(report.Contains))
                 throw new Exception("The version result did not distinguish all five firmware versions and states: " + report);
-            if (path.Text.Length != 0 || info.Text != oldInfo || status.Text != oldStatus || start.Enabled || read.Text != "读取版本")
+            if (path.Text.Length != 0 || status.Text != oldStatus || start.Enabled || read.Text != "读取版本")
                 throw new Exception("Read-only version results changed the upgrade package or task state.");
             if (!peer.Join(3000) || failure != null || server.Pending())
                 throw new Exception("The read-only command was not the sole request: " + failure);
@@ -318,9 +316,9 @@ internal static class LocalUpgradeUiTests
     {
         TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
         TextBox packagePath = Find<TextBox>(form, "UpgradePackagePath");
-        TextBox preview = Find<TextBox>(form, "UpgradePackageInfo");
         Button start = Find<Button>(form, "StartUpgradeButton");
         Button resume = Find<Button>(form, "ContinueUpgradeButton");
+        Button read = Find<Button>(form, "ReadFirmwareVersionsButton");
         Label task = Find<Label>(form, "UpgradeLastTask");
         string oldTask = task.Text;
         float dpi;
@@ -339,10 +337,13 @@ internal static class LocalUpgradeUiTests
             }
             string bundle = Path.Combine(work, "layout-" + count + ".bin");
             Packager.Build(targets, bundle);
+            int logStart = log.TextLength;
             Drop(packagePath, bundle);
             WaitFor(delegate { return start.Enabled && packagePath.Text == bundle; }, "The selected package must be ready.");
-            if (count != preview.Lines.Length || !preview.ReadOnly || !preview.Visible || preview.ScrollBars != ScrollBars.Vertical)
-                throw new Exception("Every selected target must remain accessible in the read-only package preview.");
+            string entry = log.Text.Substring(logStart);
+            if (!entry.Contains(Path.GetFileName(bundle)) || !targets.All(target =>
+                entry.Contains(Packager.DisplayName(target.Type) + " " + target.Version)))
+                throw new Exception("The selection must log every target version for the selected package.");
             Size defaultSize = form.Size;
             foreach (Size windowSize in new[] { defaultSize, form.MinimumSize })
             {
@@ -352,10 +353,9 @@ internal static class LocalUpgradeUiTests
                     dpi, form.Width, form.Height, count, resumable, lines);
                 if (dpi == 96 && lines < 8)
                     throw new Exception("The upgrade window must show eight log lines with a selected package and optional resumable task.");
-                int lastLine = preview.GetFirstCharIndexFromLine(count - 1);
-                Point last = preview.GetPositionFromCharIndex(lastLine);
-                if (lastLine < 0 || last.Y < 0 || last.Y + preview.Font.Height > preview.ClientSize.Height)
-                    throw new Exception("All short target version lines must fit in the package preview.");
+                if (resumable && (resume.PointToScreen(Point.Empty).Y != read.PointToScreen(Point.Empty).Y ||
+                    resume.PointToScreen(Point.Empty).X + resume.Width >= start.PointToScreen(Point.Empty).X))
+                    throw new Exception("The resume control must sit on the left of the fixed upgrade actions.");
             }
             form.Size = defaultSize; Application.DoEvents();
             if (resumable && (!resume.Visible || !resume.Enabled || !task.Visible || task.Text != oldTask))
@@ -525,6 +525,7 @@ internal static class LocalUpgradeUiTests
     private static void AssertCompletedStages(MainForm form, int count, int? percent = null, bool showCurrent = true)
     {
         string[] titles = { "包检验", "连接成功", "文件传输", "MD5校验", "安装完成", "版本核对" };
+        bool awaiting = !showCurrent && count >= 4 && Find<Button>(form, "ContinueUpgradeButton").Visible;
         for (int i = 1; i <= titles.Length; ++i)
         {
             Label stage = Find<Label>(form, "UpgradeStage" + i);
@@ -532,18 +533,14 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("Unexpected title for upgrade step " + i + ": " + stage.Text);
             Panel line = Find<Panel>(form, "UpgradeStageLine" + i);
             bool current = showCurrent && i == count + 1;
-            string state = i <= count ? "已完成" : current ? "当前阶段" : "未开始";
+            string state = i <= count ? "已完成" : current ? "当前阶段" :
+                awaiting && i == count + 1 ? "待确认" : "未开始";
             Color lineColor = i <= count ? UiColors.Success : current ? UiColors.Blue : UiColors.Border;
-            if (!line.Visible || line.BackColor != lineColor || stage.AccessibleName != titles[i - 1] + "，" + state)
+            if (!line.Visible || line.ForeColor != lineColor || stage.AccessibleName != titles[i - 1] + "，" + state)
                 throw new Exception("Unexpected stage indication for step " + i + " after " + count + " completed steps.");
-        }
-        for (int i = 1; i <= titles.Length; ++i)
-        {
             Label marker = Find<Label>(form, "UpgradeStageState" + i);
-            string expected = i <= count ? "已完成" : showCurrent && i == count + 1 ? "当前" : "";
-            if (marker.Visible != (expected.Length != 0) || marker.Text != expected ||
-                (marker.Visible && !marker.Parent.ClientRectangle.Contains(marker.Bounds)))
-                throw new Exception("The stage must distinguish completed and current steps with visible text: " + titles[i - 1]);
+            if (!marker.Visible || marker.Text != state || !marker.Parent.ClientRectangle.Contains(marker.Bounds))
+                throw new Exception("The stage must show its state with visible text: " + titles[i - 1]);
         }
         Label ratio = Find<Label>(form, "UpgradeTransferPercent");
         if (ratio.Visible != percent.HasValue || (percent.HasValue && ratio.Text != percent.Value + "%"))
@@ -937,13 +934,14 @@ internal static class LocalUpgradeUiTests
                 string status = Find<Label>(form, "UpgradeStatus").Text;
                 return status.Contains("等待安装") && status.Contains("当前版本与目标一致");
             }, "The long-version task did not report the running version while waiting for installation.");
-            TextBox info = Find<TextBox>(form, "UpgradePackageInfo");
-            if (!info.WordWrap || (info.ScrollBars & ScrollBars.Vertical) == 0)
-                throw new Exception("Long version details must wrap and provide a visible vertical scroll path.");
-            info.Focus(); info.SelectionStart = info.TextLength; info.ScrollToCaret(); Application.DoEvents();
-            System.Drawing.Point end = info.GetPositionFromCharIndex(info.TextLength - 1);
-            if (!info.ClientRectangle.Contains(end))
-                throw new Exception("The end of long version details must be reachable at the minimum window size.");
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            int versionEntry = log.Text.LastIndexOf("运行版本对比：", StringComparison.Ordinal);
+            if (!log.WordWrap || log.ScrollBars != ScrollBars.Vertical || versionEntry < 0)
+                throw new Exception("Long version details must be readable in the scrolling upgrade log.");
+            log.Focus(); log.SelectionStart = log.TextLength; log.ScrollToCaret(); Application.DoEvents();
+            Point end = log.GetPositionFromCharIndex(log.TextLength - 1);
+            if (!log.ClientRectangle.Contains(end))
+                throw new Exception("The end of the upgrade log must be reachable at the minimum window size.");
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("版本核对通过"); },
                 "The long-version task did not finish.");
             if (!peer.Join(3000) || failure != null) throw new Exception("Long-version simulation failed: " + failure);
@@ -984,16 +982,18 @@ internal static class LocalUpgradeUiTests
         peer.IsBackground = true; peer.Start();
         try
         {
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            int logStart = log.TextLength;
             StartTestUpgrade(form, candidate, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("不支持版本查询"); },
                 "Unsupported versions must remain observable without implying that installation is unsupported.");
-            string first = Find<TextBox>(form, "UpgradePackageInfo").Text;
+            string first = log.Text.Substring(logStart);
             if (!first.Contains("不可用") || !first.Contains("不支持查询"))
                 throw new Exception("Unavailable and unsupported targets were not distinguished.");
             WaitFor(delegate
             {
                 return Find<Label>(form, "UpgradeStatus").Text.Contains("版本待核对") &&
-                    Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15");
+                    log.Text.IndexOf("当前：X000B01D15", logStart, StringComparison.Ordinal) >= 0;
             }, "A partial mismatch must remain visible while waiting.");
             WaitFor(delegate
             {
@@ -1819,7 +1819,8 @@ internal static class LocalUpgradeUiTests
                 return Find<Label>(form, "UpgradeStatus").Text.Contains("等待超时") &&
                     Find<TextBox>(form, "UpgradePackagePath").Text == packageB;
             }, "Timeout must associate B while retaining A.");
-            WaitFor(delegate { return Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("V2"); },
+            TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
+            WaitFor(delegate { return log.Text.Contains("目标版本：M4 V2") && Find<Button>(form, "StartUpgradeButton").Enabled; },
                 "The next generated package must be revalidated before it is selectable.");
             Button resume = Find<Button>(form, "ContinueUpgradeButton");
             if (!resume.Enabled || !Find<Label>(form, "UpgradeLastTask").Text.Contains(Path.GetFileName(candidate)))
@@ -1839,8 +1840,7 @@ internal static class LocalUpgradeUiTests
                 string state = Find<Label>(form, "UpgradeStatus").Text;
                 return state.Contains("任务已结束") && state.Contains("版本核对通过");
             }, "Continuing A must query its original device.");
-            if (Find<TextBox>(form, "UpgradePackagePath").Text != packageB ||
-                !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("V2"))
+            if (Find<TextBox>(form, "UpgradePackagePath").Text != packageB || !Find<Button>(form, "StartUpgradeButton").Enabled)
                 throw new Exception("Continuing A changed the selected B package.");
             if (!peer.Join(3000)) throw new Exception("The continue-waiting simulator did not finish.");
             if (!confirmed || !resumedQuery || failure != null) throw new Exception("Continue waiting failed: " + failure);
@@ -2110,7 +2110,7 @@ internal static class LocalUpgradeUiTests
                 AssertCompletedStages(form, 5, 100, showCurrent: false);
                 AssertStartLabel(form, false);
             }
-            if (!disconnect && !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15"))
+            if (!disconnect && !Find<TextBox>(form, "UpgradeOperationLog").Text.Contains("当前：X000B01D15"))
                 throw new Exception("Timeout must retain the observed mismatching version.");
             if (!peer.Join(3000) || failure != null)
                 throw new Exception("Ended-task version mismatch simulation failed: " + failure);
@@ -2634,23 +2634,28 @@ internal static class LocalUpgradeUiTests
                 CheckReadFirmwareVersionsConnectionFailure(form);
                 CheckPlcVersionWarnings(form, work);
                 TextBox path = Find<TextBox>(form, "UpgradePackagePath");
-                TextBox info = Find<TextBox>(form, "UpgradePackageInfo");
+                TextBox upgradeLog = Find<TextBox>(form, "UpgradeOperationLog");
                 Button start = Find<Button>(form, "StartUpgradeButton");
+                int upgradeLogStart = upgradeLog.TextLength;
                 DropWithoutPump(path, Path.GetFullPath(args[0]));
-                if (!info.Text.Contains("正在校验联合包") || start.Enabled)
+                if (path.Text != Path.GetFullPath(args[0]) || start.Enabled || upgradeLog.TextLength != upgradeLogStart)
                     throw new Exception("Package validation must run in the background before enabling start.");
-                WaitFor(delegate { return info.Text.Contains("M4"); }, "Valid package was not displayed.");
+                WaitFor(delegate { return upgradeLog.Text.IndexOf("目标版本：M4", upgradeLogStart, StringComparison.Ordinal) >= 0; },
+                    "Valid package was not logged.");
                 if (!start.Enabled) throw new Exception("A valid local upgrade bundle must enable the start action.");
                 string invalid = Path.Combine(work, "invalid.bin");
                 File.WriteAllBytes(invalid, new byte[] { 1, 2, 3 });
                 RichTextBox selectionLog = Find<RichTextBox>(form, "ResultDetails");
                 int logStart = selectionLog.TextLength;
+                upgradeLogStart = upgradeLog.TextLength;
                 DropWithoutPump(path, Path.GetFullPath(args[0]));
                 DropWithoutPump(path, invalid);
-                WaitFor(delegate { return info.Text.Contains("无法识别"); }, "Invalid package was not reported.");
+                WaitFor(delegate { return upgradeLog.Text.IndexOf("无法识别", upgradeLogStart, StringComparison.Ordinal) >= 0; },
+                    "Invalid package was not reported.");
                 Thread.Sleep(100); Application.DoEvents();
                 if (start.Enabled) throw new Exception("An invalid replacement must revoke the previous package's send eligibility.");
-                if (!info.Text.Contains("无法识别")) throw new Exception("A stale validation replaced the latest error.");
+                if (upgradeLog.Text.IndexOf("已选择升级文件", upgradeLogStart, StringComparison.Ordinal) >= 0)
+                    throw new Exception("A stale validation added a success entry after the latest error.");
                 string selectionResult = selectionLog.Text.Substring(logStart);
                 if (!selectionResult.Contains("升级文件") ||
                     !System.Text.RegularExpressions.Regex.IsMatch(selectionResult, @"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]"))
