@@ -474,6 +474,7 @@ internal static class GuiSmokeTests
             throw new Exception("Generated package was not handed to the upgrade page");
         Find<Button>(form, "UpgradePageTab").PerformClick(); Application.DoEvents();
         TextBox path = Find<TextBox>(form, "UpgradePackagePath");
+        TextBox log = Find<TextBox>(form, "UpgradeOperationLog");
         Label hint = Find<Label>(form, "UpgradePackageHint");
         string notBin = Path.Combine(workDir, "not-an-upgrade.txt"); File.WriteAllText(notBin, "synthetic");
         if (SendDrag(path, "OnDragEnter", new[] { package }).Effect != DragDropEffects.Copy ||
@@ -483,14 +484,16 @@ internal static class GuiSmokeTests
         path.Clear(); Application.DoEvents();
         if (!hint.Visible || SendDrag(hint, "OnDragEnter", new[] { package }).Effect != DragDropEffects.Copy)
             throw new Exception("Empty upgrade file hint must accept a BIN drop");
+        int logStart = log.TextLength;
         SendDrag(hint, "OnDragDrop", new[] { package }); Application.DoEvents();
-        WaitForStatus(Find<TextBox>(form, "UpgradePackageInfo"), "M4", 0);
-        if (path.Text != package || hint.Visible || !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("M4"))
+        WaitForStatus(log, "目标版本：M4", logStart);
+        if (path.Text != package || hint.Visible)
             throw new Exception("Dropping a valid package did not populate the upgrade page");
         string raw = Path.Combine(workDir, "different-file.bin"); File.WriteAllBytes(raw, new byte[] { 1, 2, 3 });
+        logStart = log.TextLength;
         SendDrag(path.Parent, "OnDragDrop", new[] { raw }); Application.DoEvents();
-        WaitForStatus(Find<TextBox>(form, "UpgradePackageInfo"), "无法识别", 0);
-        if (path.Text != raw || !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("无法识别"))
+        WaitForStatus(log, "无法识别", logStart);
+        if (path.Text != raw || Find<Button>(form, "StartUpgradeButton").Enabled)
             throw new Exception("Replacing the file did not report the unknown package format");
         Find<Button>(form, "PackPageTab").PerformClick(); Application.DoEvents();
         Console.WriteLine("PASS upgrade file drag: generated handoff, BIN filtering, empty hint drop and manual replacement");
@@ -516,7 +519,7 @@ internal static class GuiSmokeTests
                     {
                         string input = Path.Combine(workDir, "M4 固件 文件.bin");
                         string output = Path.Combine(workDir, "联合 固件 包.bin");
-                        if (!form.Text.Contains("V0.0.17")) throw new Exception("Tool version must be independent from package format V2");
+                        if (!form.Text.Contains("V0.0.18")) throw new Exception("Tool version must be independent from package format V2");
                         if (form.Controls.Find("FtpToggle", true).Length != 0 || form.Controls.Find("FtpDialog", true).Length != 0)
                             throw new Exception("FTP must be inline without toggle or dialog");
                         if (form.Controls.Find("BrandHeader", true).Length != 0) throw new Exception("Redundant brand banner must not be present");
@@ -625,8 +628,10 @@ internal static class GuiSmokeTests
                         Find<Button>(form, "BuildButton").PerformClick();
                         if (Packager.VerifyFile(allOutput).Entries.Count != 5)
                             throw new Exception("GUI failed to build a five-file package");
-                        if (Find<TextBox>(form, "UpgradePackagePath").Text != allOutput ||
-                            !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("ESP32"))
+                        string upgradeLog = Find<TextBox>(form, "UpgradeOperationLog").Text;
+                        int handoff = upgradeLog.LastIndexOf("已关联新生成的升级文件：", StringComparison.Ordinal);
+                        if (Find<TextBox>(form, "UpgradePackagePath").Text != allOutput || handoff < 0 ||
+                            !upgradeLog.Substring(handoff).Contains("ESP32 V000B01D15"))
                             throw new Exception("The latest generated package did not replace the upgrade file selection");
                         RichTextBox fiveReport = Find<RichTextBox>(form, "ResultDetails");
                         int lastReport = fiveReport.Text.LastIndexOf("打包并校验成功", StringComparison.Ordinal);

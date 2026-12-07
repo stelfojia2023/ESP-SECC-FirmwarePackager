@@ -357,6 +357,13 @@ internal static class UiContractTests
         Control plc = Find(form, "FirmwareCard_PLC");
         Assert(secure != null && m4.Top < secure.Top && secure.Top < plc.Top,
             "Secure Chip card is between M4 and PLC");
+        Control secureLabel = Find(secure, "FirmwareType_SecureChip");
+        Assert(secureLabel.Text == "Secure\r\nChip" && secureLabel.AccessibleName == "Secure Chip",
+            "Secure Chip is set on two lines");
+        int pathLeft = Find(secure, "Path_SecureChip").PointToScreen(Point.Empty).X;
+        foreach (string type in new[] { "PFC", "LLC", "M4", "PLC", "ESP32" })
+            Assert(Find(form, "Path_" + type).PointToScreen(Point.Empty).X == pathLeft,
+                "Secure Chip drop field aligns with " + type);
         string folder = Path.Combine(work, "secure-fixtures"); Directory.CreateDirectory(folder);
         string input = Path.Combine(folder, "secure_board_v12.3_debug.BIN");
         File.WriteAllBytes(input, new byte[] { 6, 0xbb, 0xcc });
@@ -629,6 +636,20 @@ internal static class UiContractTests
         }
         Control settings = Find(page, "UpgradeSettingsCard");
         Control ip = Find(page, "LocalDeviceIp");
+        Control port = Find(page, "LocalDevicePort");
+        Point ipPosition = ip.PointToScreen(Point.Empty);
+        Point portPosition = port.PointToScreen(Point.Empty);
+        Assert(ipPosition.X == portPosition.X && ipPosition.Y < portPosition.Y, "IP and port stack on the same left edge");
+        Control configure = Find(page, "ConfigureMaintenanceIpButton");
+        Control restore = Find(page, "RestoreMaintenanceIpButton");
+        Control timeout = Find(page, "UpgradeTimeoutSettings");
+        Point configurePosition = configure.PointToScreen(Point.Empty);
+        Point restorePosition = restore.PointToScreen(Point.Empty);
+        Point timeoutPosition = timeout.PointToScreen(Point.Empty);
+        Assert(configurePosition.X > ipPosition.X + ip.Width && configurePosition.X == restorePosition.X &&
+            configurePosition.X == timeoutPosition.X && configurePosition.Y < restorePosition.Y &&
+            restorePosition.Y < timeoutPosition.Y && configure.Size == restore.Size && configure.Size == timeout.Size,
+            "network actions form one equally sized column on the right");
         using (Graphics graphics = form.CreateGraphics())
             Assert(ip.PointToScreen(Point.Empty).Y - settings.PointToScreen(Point.Empty).Y <= 24 * graphics.DpiY / 96,
                 "device connection settings start at the top of the card with no mode row");
@@ -642,10 +663,11 @@ internal static class UiContractTests
         string oldFtpFile = Find(form, "FtpFilePath").Text;
         Control page = Find(form, "UpgradePage");
         TextBox file = (TextBox)Find(form, "UpgradePackagePath");
-        TextBox info = (TextBox)Find(form, "UpgradePackageInfo");
+        TextBox log = (TextBox)Find(form, "UpgradeOperationLog");
         Assert(!page.Visible && Find(form, "ContentScroll").Visible, "packaging page is initially selected");
         Assert(file.Text == package, "generated package is automatically associated without reselection");
-        Assert(info.Text.Contains("M4") && info.Text.Contains("V000B01D15"), "generated firmware version is shown");
+        Assert(log.Text.Contains("已关联新生成的升级文件：" + Path.GetFileName(package)) && log.Text.Contains("目标版本：M4 V000B01D15"),
+            "generated package and firmware version appear in the upgrade log");
         ((Button)Find(form, "UpgradePageTab")).PerformClick(); Application.DoEvents();
         Assert(page.Visible && !Find(form, "ContentScroll").Visible, "upgrade tab displays its page");
         Assert(Find(form, "HelpButton").Visible && Find(form, "UpgradePageTab").Font.Bold && !Find(form, "PackPageTab").Font.Bold,
@@ -653,6 +675,9 @@ internal static class UiContractTests
         Rectangle nav = Find(form, "UpgradePageTab").RectangleToScreen(Find(form, "UpgradePageTab").ClientRectangle);
         Rectangle card = Find(form, "UpgradePackageCard").RectangleToScreen(Find(form, "UpgradePackageCard").ClientRectangle);
         Assert(card.Top >= nav.Bottom && card.Top - nav.Bottom <= 12, "upgrade content sits close to the navigation");
+        Control browse = Find(form, "UpgradeBrowsePackage");
+        Assert(Find(form, "UpgradePackageInfo") == null && browse.PointToScreen(Point.Empty).X > file.PointToScreen(Point.Empty).X + file.Width
+            && card.Height < 3 * browse.Height + 12, "package card contains one file row and no version preview");
         Assert(form.Size == packageWindow, "upgrade page keeps the packaging window size");
         CheckDirectLocalUpgrade(form);
         Assert(Find(form, "StartUpgradeButton").Enabled && Find(form, "UpgradeStatus").Text.Contains("准备本地升级"),
@@ -670,7 +695,14 @@ internal static class UiContractTests
         Assert(!Find(form, "UpgradeTransferPercent").Visible, "transfer percentage is hidden until the device accepts an upgrade");
         Control stages = Find(form, "UpgradeStages");
         Rectangle progressBand = stages.RectangleToScreen(stages.ClientRectangle);
+        Control resultCard = Find(form, "UpgradeResultCard");
+        Rectangle progressCard = resultCard.RectangleToScreen(resultCard.ClientRectangle);
+        Rectangle readButtonBounds = readVersions.RectangleToScreen(readVersions.ClientRectangle);
+        Assert(localStart.PointToScreen(Point.Empty).Y >= progressBand.Bottom && progressCard.Right - readButtonBounds.Right < 25,
+            "start and read versions sit at the bottom right below the progress stages");
         string[] stageTitles = { "包检验", "连接成功", "文件传输", "MD5校验", "安装完成", "版本核对" };
+        int stageHeight;
+        using (Graphics graphics = form.CreateGraphics()) stageHeight = (int)Math.Round(16 * graphics.DpiY / 96);
         int previousLineEnd = progressBand.Left;
         for (int i = 0; i < stageTitles.Length; ++i)
         {
@@ -679,7 +711,7 @@ internal static class UiContractTests
             Rectangle stepBounds = step.RectangleToScreen(step.ClientRectangle);
             Rectangle lineBounds = line.RectangleToScreen(line.ClientRectangle);
             Assert(line.Visible && progressBand.Contains(lineBounds) && lineBounds.Left >= previousLineEnd &&
-                lineBounds.Width > 0 && lineBounds.Height > 0 && lineBounds.Bottom <= stepBounds.Top,
+                lineBounds.Width > 0 && lineBounds.Height == stageHeight && lineBounds.Bottom <= stepBounds.Top,
                 "upgrade stage line is separate and above the title: " + stageTitles[i]);
             Size preferred = step.PreferredSize;
             int lineCenter = lineBounds.Left + lineBounds.Width / 2;
@@ -700,21 +732,30 @@ internal static class UiContractTests
         string alternate = Path.Combine(work, "alternate-upgrade.bin");
         File.Copy(package, alternate, true);
         byte[] before = File.ReadAllBytes(alternate);
+        int logStart = log.TextLength;
         select.Invoke(page, new object[] { alternate });
-        WaitFor(delegate { return info.Text.Contains("V000B01D15"); }, "alternate package validation completes");
-        Assert(file.Text == alternate && info.Text.Contains("M4") && info.Text.Contains("V000B01D15"), "manual selection replaces generated package");
+        WaitFor(delegate { return log.Text.IndexOf("已选择升级文件：" + Path.GetFileName(alternate), logStart, StringComparison.Ordinal) >= 0; },
+            "alternate package validation completes");
+        Assert(file.Text == alternate && log.Text.Substring(logStart).Contains("目标版本：M4 V000B01D15"),
+            "manual selection replaces generated package and adds its version to the log");
         Assert(Convert.ToBase64String(File.ReadAllBytes(alternate)) == Convert.ToBase64String(before), "selection does not modify or upload the package");
         string other = Path.Combine(work, "ordinary.txt");
+        logStart = log.TextLength;
         select.Invoke(page, new object[] { other }); Application.DoEvents();
-        Assert(file.Text == alternate && info.Text.Contains("BIN"), "non-BIN selection keeps previous file");
+        Assert(file.Text == alternate && log.Text.Substring(logStart).Contains("请选择一个存在的 BIN 文件"),
+            "non-BIN selection keeps previous file and logs the reason");
         string unknown = Path.Combine(work, "unknown.bin"); File.WriteAllBytes(unknown, new byte[] { 1, 2, 3 });
+        logStart = log.TextLength;
         select.Invoke(page, new object[] { unknown });
-        WaitFor(delegate { return info.Text.Contains("无法识别"); }, "invalid package validation completes");
-        Assert(file.Text == unknown && info.Text.Contains("无法识别"), "unknown BIN can be selected without claiming validity");
-        Assert(info.Text.Contains("不足 4 KiB"), "truncated upgrade bundle exposes the validation reason");
+        WaitFor(delegate { return log.Text.IndexOf("无法识别", logStart, StringComparison.Ordinal) >= 0; },
+            "invalid package validation completes");
+        Assert(file.Text == unknown && !localStart.Enabled, "unknown BIN can be selected without claiming validity");
+        Assert(log.Text.Substring(logStart).Contains("不足 4 KiB"), "truncated upgrade bundle logs the validation reason");
+        logStart = log.TextLength;
         select.Invoke(page, new object[] { package });
-        WaitFor(delegate { return info.Text.Contains("M4"); }, "valid package validation completes");
-        Assert(file.Text == package && info.Text.Contains("M4"), "valid package can be selected again");
+        WaitFor(delegate { return log.Text.IndexOf("目标版本：M4 V000B01D15", logStart, StringComparison.Ordinal) >= 0; },
+            "valid package validation completes");
+        Assert(file.Text == package && localStart.Enabled, "valid package can be selected again");
 
         foreach (string name in new[] { "PackPageTab", "UpgradePageTab", "StartUpgradeButton" })
         {
@@ -728,7 +769,7 @@ internal static class UiContractTests
         Control start = Find(form, "StartUpgradeButton");
         scroll.ScrollControlIntoView(start); Application.DoEvents();
         Assert(scroll.RectangleToScreen(scroll.ClientRectangle).Contains(start.RectangleToScreen(start.ClientRectangle)), "upgrade action is reachable at minimum size");
-        Assert(info.ClientSize.Height >= info.Font.Height, "upgrade package information is not clipped");
+        Assert(log.ClientSize.Height >= log.Font.Height * 8, "the minimum window leaves room for eight log lines");
         using (Bitmap image = new Bitmap(form.Width, form.Height))
         { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(work, "upgrade-local-render.png")); }
         ((Button)Find(form, "PackPageTab")).PerformClick(); Application.DoEvents();
@@ -798,8 +839,8 @@ internal static class UiContractTests
             Environment.SetEnvironmentVariable("SECC_PACKAGER_SETTINGS_DIR", Path.Combine(Path.GetTempPath(), "secc-ui-contract-" + Guid.NewGuid().ToString("N")));
             Application.EnableVisualStyles();
             Assembly app = Assembly.LoadFrom(Path.GetFullPath(args[0]));
-            Assert(app.GetName().Version.ToString() == "0.0.17.0" &&
-                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.17.0",
+            Assert(app.GetName().Version.ToString() == "0.0.18.0" &&
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion == "0.0.18.0",
                 "assembly and file version match release");
             foreach (string sound in new[] { "click", "success", "failure" })
                 using (Stream stream = app.GetManifestResourceStream("Sounds." + sound + ".wav"))
@@ -812,7 +853,7 @@ internal static class UiContractTests
                 Assert(Find(form, "FtpUser").Text == "", "FTP user defaults empty");
                 Assert(Find(form, "FtpPassword").Text == "" &&
                     ((TextBox)Find(form, "FtpPassword")).UseSystemPasswordChar, "empty FTP password is masked");
-                Assert(form.Text.Contains("V0.0.17"), "tool version separated from format");
+                Assert(form.Text.Contains("V0.0.18"), "tool version separated from format");
                 MethodInfo applyAddress = form.GetType().GetMethod("ApplyFtpAddress", BindingFlags.Instance | BindingFlags.NonPublic);
                 Find(form, "FtpUser").Text = "synthetic-first";
                 Find(form, "FtpPassword").Text = "synthetic-only";
@@ -983,14 +1024,15 @@ internal static class UiContractTests
                 ((Button)Find(form, "BuildButton")).PerformClick();
                 Application.DoEvents();
                 Assert(File.Exists(fivePackage), "five file fixture generated");
-                Assert(Find(form, "UpgradePackagePath").Text == fivePackage && Find(form, "UpgradePackageInfo").Text.Contains("ESP32"),
+                TextBox upgradeLog = (TextBox)Find(form, "UpgradeOperationLog");
+                int association = upgradeLog.Text.LastIndexOf("已关联新生成的升级文件：", StringComparison.Ordinal);
+                Assert(Find(form, "UpgradePackagePath").Text == fivePackage && association >= 0 &&
+                    upgradeLog.Text.Substring(association).Contains(Path.GetFileName(fivePackage)),
                     "newly generated five-file package replaces the upgrade selection");
+                string selectedPackage = upgradeLog.Text.Substring(association);
+                foreach (string type in new[] { "PFC", "LLC", "M4", "PLC", "ESP32" })
+                    Assert(selectedPackage.Contains(type + " V001B02"), "upgrade log lists the target version for " + type);
                 ((Button)Find(form, "UpgradePageTab")).PerformClick(); Application.DoEvents();
-                TextBox upgradeInfo = (TextBox)Find(form, "UpgradePackageInfo");
-                Assert(upgradeInfo.Lines.Length == 5 && upgradeInfo.ClientSize.Height >= upgradeInfo.Font.Height * 5,
-                    "all five upgrade package versions are visible without vertical clipping");
-                using (Font enlarged = new Font(upgradeInfo.Font.FontFamily, upgradeInfo.Font.Size * 1.25F, upgradeInfo.Font.Style))
-                    Assert(upgradeInfo.ClientSize.Height >= enlarged.Height * 5, "five upgrade versions fit 125 percent text");
                 using (Bitmap image = new Bitmap(form.Width, form.Height))
                 { form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(work, "upgrade-five-render.png")); }
                 Panel upgradeScroll = (Panel)Find(form, "UpgradeScroll");
