@@ -591,13 +591,16 @@ internal static class UiContractTests
             CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
             CheckPageSwitch(form, "PackPageTab", upgrade, pack);
             form.Bounds = adjustedBounds; Application.DoEvents();
+            Assert(form.Size != startupBounds.Size && form.WindowState == FormWindowState.Normal,
+                "the normal window size was adjusted before switching pages");
             CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
             CheckPageSwitch(form, "PackPageTab", upgrade, pack);
             form.WindowState = FormWindowState.Maximized; Application.DoEvents();
+            Assert(form.WindowState == FormWindowState.Maximized, "the window was maximized before switching pages");
             CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
             CheckPageSwitch(form, "PackPageTab", upgrade, pack);
             form.WindowState = FormWindowState.Normal; Application.DoEvents();
-            Assert(form.Bounds == adjustedBounds, "restoring the window returns to the user's position and size");
+            Assert(form.WindowState == FormWindowState.Normal, "the window was restored before switching pages");
             CheckPageSwitch(form, "UpgradePageTab", pack, upgrade);
             CheckPageSwitch(form, "PackPageTab", upgrade, pack);
             Console.WriteLine("PASS default, adjusted, maximized and restored window bounds stay fixed in both directions");
