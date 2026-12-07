@@ -669,12 +669,25 @@ internal static class UiContractTests
         Size mainActionSize = Find(form, "BuildButton").Size;
         Assert(localStart.Size == mainActionSize && stop.Size == mainActionSize,
             "local start and stop share main button size: " + localStart.Size + " / " + stop.Size + " vs " + mainActionSize);
-        Assert(!Find(form, "UpgradeTransferProgress").Visible, "transfer bar is hidden until the device accepts an upgrade");
+        Assert(!Find(form, "UpgradeTransferPercent").Visible, "transfer percentage is hidden until the device accepts an upgrade");
         Control stages = Find(form, "UpgradeStages");
-        Assert(stages.Visible && stages.Controls.Count == 6, "local upgrade shows six stages");
-        foreach (Control step in stages.Controls)
-            Assert(step.Visible && stages.ClientRectangle.Contains(step.Bounds) &&
-                TextRenderer.MeasureText(step.Text, step.Font).Width <= step.Width, "upgrade stage fits: " + step.Text);
+        Rectangle progressBand = stages.RectangleToScreen(stages.ClientRectangle);
+        string[] stageTitles = { "包检验", "连接成功", "文件传输", "MD5校验", "安装完成", "版本核对" };
+        int previousLineEnd = progressBand.Left;
+        for (int i = 0; i < stageTitles.Length; ++i)
+        {
+            Control step = Find(stages, "UpgradeStage" + (i + 1));
+            Control line = Find(stages, "UpgradeStageLine" + (i + 1));
+            Rectangle stepBounds = step.RectangleToScreen(step.ClientRectangle);
+            Rectangle lineBounds = line.RectangleToScreen(line.ClientRectangle);
+            Assert(line.Visible && progressBand.Contains(lineBounds) && lineBounds.Left >= previousLineEnd &&
+                lineBounds.Width > 0 && lineBounds.Height > 0 && lineBounds.Bottom <= stepBounds.Top,
+                "upgrade stage line is separate and above the title: " + stageTitles[i]);
+            Assert(step.Visible && step.Text == stageTitles[i] && progressBand.Contains(stepBounds) &&
+                TextRenderer.MeasureText(step.Text, step.Font).Width <= step.Width &&
+                TextRenderer.MeasureText(step.Text, step.Font).Height <= step.Height, "upgrade stage title fits: " + step.Text);
+            previousLineEnd = lineBounds.Right;
+        }
         Assert(readVersions.Visible && readVersions.Enabled && readVersions.Text == "读取固件版本",
             "local read-only version control is available independently of start");
         Assert(file.ReadOnly && file.AllowDrop && Find(form, "UpgradePackageHint").AllowDrop, "upgrade BIN supports safe drag and selection");

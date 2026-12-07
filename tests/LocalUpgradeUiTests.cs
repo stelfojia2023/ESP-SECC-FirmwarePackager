@@ -428,16 +428,23 @@ internal static class LocalUpgradeUiTests
         }
     }
 
-    private static void AssertCompletedStages(MainForm form, int count)
+    private static void AssertCompletedStages(MainForm form, int count, int? percent = null)
     {
-        for (int i = 1; i <= 6; ++i)
+        string[] titles = { "包检验", "连接成功", "文件传输", "MD5校验", "安装完成", "版本核对" };
+        for (int i = 1; i <= titles.Length; ++i)
         {
             Label stage = Find<Label>(form, "UpgradeStage" + i);
-            bool completed = i <= count;
-            if (!stage.Visible || stage.Text.StartsWith("✓ ", StringComparison.Ordinal) != completed ||
-                stage.ForeColor != (completed ? UiColors.Success : UiColors.Muted))
+            if (!stage.Visible || stage.Text != titles[i - 1])
+                throw new Exception("Unexpected title for upgrade step " + i + ": " + stage.Text);
+            Panel line = Find<Panel>(form, "UpgradeStageLine" + i);
+            string state = i <= count ? "已完成" : i == count + 1 ? "当前阶段" : "未开始";
+            Color lineColor = i <= count ? UiColors.Success : i == count + 1 ? UiColors.Blue : UiColors.Border;
+            if (!line.Visible || line.BackColor != lineColor || stage.AccessibleName != titles[i - 1] + "，" + state)
                 throw new Exception("Unexpected stage indication for step " + i + " after " + count + " completed steps.");
         }
+        Label ratio = Find<Label>(form, "UpgradeTransferPercent");
+        if (ratio.Visible != percent.HasValue || (percent.HasValue && ratio.Text != percent.Value + "%"))
+            throw new Exception("Unexpected visible acknowledged transfer percentage: " + ratio.Text);
     }
 
     private static void AssertStartLabel(MainForm form, bool processing)
@@ -471,8 +478,11 @@ internal static class LocalUpgradeUiTests
         bool received = false, confirmed = false, observedWaiting = false;
         string confirmationError = null;
         int priorVersionConfirmations = versionConfirmationCount;
+        ManualResetEvent showTransferStart = new ManualResetEvent(false);
         ManualResetEvent showFirstProgress = new ManualResetEvent(false);
         ManualResetEvent showTransferComplete = new ManualResetEvent(false);
+        ManualResetEvent showInstalling = new ManualResetEvent(false);
+        ManualResetEvent showInstalled = new ManualResetEvent(false);
         Thread peer = new Thread(delegate()
         {
             try
@@ -500,6 +510,8 @@ internal static class LocalUpgradeUiTests
                     while (offset < expected.Length)
                     {
                         Request data = ReadRequest(stream, 3);
+                        if (offset == 0 && !showTransferStart.WaitOne(10000))
+                            throw new Exception("The UI did not show 0% before an ACK.");
                         if (data.Payload.Length < 21 || data.Payload.Length > 4116 || ReadNetworkInt(data.Payload, 16) != offset)
                             throw new Exception("Data block length or offset was invalid.");
                         for (int i = 0; i < task.Length; i++)
@@ -533,9 +545,15 @@ internal static class LocalUpgradeUiTests
                         if (stream.ReadByte() != -1) throw new Exception("Ending desktop observation sent a command to the device.");
                         return;
                     }
-                    Request finished = ReadRequest(stream, 5);
-                    Reply(stream, finished, new byte[] { 3 });
+                    Reply(stream, ReadRequest(stream, 5), new byte[] { 2 });
+                    Request matchedWhileInstalling = ReadRequest(stream, 6);
+                    if (!showInstalling.WaitOne(10000))
+                        throw new Exception("The UI did not show the reported installation state before a version reply.");
+                    Reply(stream, matchedWhileInstalling, MatchingVersions());
+                    Reply(stream, ReadRequest(stream, 5), new byte[] { 3 });
                     Request matchedAfterFinish = ReadRequest(stream, 6);
+                    if (!showInstalled.WaitOne(10000))
+                        throw new Exception("The UI did not show installation complete before a version reply.");
                     Reply(stream, matchedAfterFinish, MatchingVersions());
                 }
             }
@@ -569,35 +587,33 @@ internal static class LocalUpgradeUiTests
             Find<Button>(form, "StartUpgradeButton").PerformClick();
             AssertStartLabel(form, true);
             AssertCompletedStages(form, 0);
-            int firstPercent = 4096 * 100 / expected.Length;
-            WaitFor(delegate
-            {
-                Control progress = Find<Label>(form, "UpgradeStatus");
-                ProgressBar bar = Find<ProgressBar>(form, "UpgradeTransferProgress");
-                return progress.Visible && progress.Text == "包传输进度：" + firstPercent + "%" &&
-                    bar.Visible && bar.Value == firstPercent;
-            }, "In-flight transmission must show the first acknowledged block before the next ACK.");
-            AssertCompletedStages(form, 2);
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("包传输进度：0%"); },
+                "The transfer must start at 0% before the first ACK.");
+            AssertCompletedStages(form, 2, 0);
+            showTransferStart.Set();
+            WaitFor(delegate { return Find<Label>(form, "UpgradeTransferPercent").Text == "5%"; },
+                "The first 4096-byte ACK in the 68 KiB package must show 5% before the next ACK.");
+            AssertCompletedStages(form, 2, 5);
             AssertStartLabel(form, true);
             if (endObservation && (Find<Button>(form, "RestoreMaintenanceIpButton").Enabled ||
                 Find<Button>(form, "EndUpgradeWaitButton").Visible))
                 throw new Exception("The transfer exposed restore or end-wait early.");
             showFirstProgress.Set();
-            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text == "包传输进度：100%"; },
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("等待设备确认 MD5 校验"); },
                 "The last ACK must show 100% before device validation.");
-            AssertCompletedStages(form, 3);
+            AssertCompletedStages(form, 3, 100);
             showTransferComplete.Set();
             WaitFor(delegate { return Find<RichTextBox>(form, "ResultDetails").Text.Contains("设备已接收并校验"); },
                 "Completed transfer must report device receipt and verification.");
             WaitFor(delegate
             {
                 string state = Find<Label>(form, "UpgradeStatus").Text;
-                return state.Contains("等待安装") && state.Contains("版本核对通过");
+                return state.Contains("等待安装") && state.Contains("当前版本与目标一致");
             }, "Matching versions must not hide a task that is still waiting for installation.");
             if (!Find<Label>(form, "UpgradeStatus").Text.Contains("不能证明本次重新写入"))
                 throw new Exception("Matching versions while waiting must retain the evidence limitation.");
             AssertStartLabel(form, true);
-            AssertCompletedStages(form, 4);
+            AssertCompletedStages(form, 4, 100);
             if (endObservation)
             {
                 Button restore = Find<Button>(form, "RestoreMaintenanceIpButton");
@@ -609,16 +625,28 @@ internal static class LocalUpgradeUiTests
                 if (!Find<Button>(form, "ContinueUpgradeButton").Visible ||
                     !Find<Label>(form, "UpgradeStatus").Text.Contains("已结束工具等待"))
                     throw new Exception("Ending observation lost the option to resume or misstated the result.");
+                AssertCompletedStages(form, 4, 100);
                 if (!peer.Join(3000) || failure != null)
                     throw new Exception("Ending observation did not close just the query connection: " + failure);
                 return;
             }
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("设备安装中"); },
+                "The installation state must be displayed while the version reply is pending.");
+            AssertCompletedStages(form, 4, 100);
+            showInstalling.Set();
+            WaitFor(delegate
+            {
+                string state = Find<Label>(form, "UpgradeStatus").Text;
+                return state.Contains("任务已结束") && state.Contains("版本待核对");
+            }, "Device installation must be confirmed before waiting for the version reply.");
+            AssertCompletedStages(form, 5, 100);
+            showInstalled.Set();
             WaitFor(delegate
             {
                 string state = Find<Label>(form, "UpgradeStatus").Text;
                 return state.Contains("任务已结束") && state.Contains("版本核对通过");
             }, "The finished task and matching versions must be displayed separately.");
-            AssertCompletedStages(form, 6);
+            AssertCompletedStages(form, 6, 100);
             AssertStartLabel(form, false);
             if (!peer.Join(3000)) throw new Exception("The simulated transfer did not finish.");
             if (versionConfirmationText == null || !versionConfirmationText.Contains("未就绪") ||
@@ -628,7 +656,11 @@ internal static class LocalUpgradeUiTests
                 throw new Exception("Transfer failed: " + failure + " " + confirmationError);
             AssertTransferMilestones(log.Text.Substring(logStart));
         }
-        finally { showFirstProgress.Set(); showTransferComplete.Set(); server.Stop(); }
+        finally
+        {
+            showTransferStart.Set(); showFirstProgress.Set(); showTransferComplete.Set();
+            showInstalling.Set(); showInstalled.Set(); server.Stop();
+        }
     }
 
     private static void AssertTransferMilestones(string log)
@@ -739,7 +771,7 @@ internal static class LocalUpgradeUiTests
                 WaitFor(delegate
                 {
                     string state = Find<Label>(form, "UpgradeStatus").Text;
-                    return state.Contains(phase) && state.Contains("版本核对通过");
+                    return state.Contains(phase) && state.Contains("当前版本与目标一致");
                 }, "A recovered waiting or installing task must continue to be observed.");
             }
             WaitFor(delegate
@@ -893,9 +925,15 @@ internal static class LocalUpgradeUiTests
         peer.IsBackground = true; peer.Start();
         try
         {
+            TextBoxBase log = Find<TextBoxBase>(form, "UpgradeOperationLog");
+            int logStart = log.TextLength;
             StartTestUpgrade(form, candidate, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("拔枪"); },
                 "A final BEGIN admission rejection must be shown.");
+            AssertCompletedStages(form, 2);
+            string upgradeLog = log.Text.Substring(logStart);
+            if (!upgradeLog.Contains("TCP 已连接") || upgradeLog.Contains("设备已受理升级"))
+                throw new Exception("The upgrade log must distinguish a TCP connection from a rejected BEGIN.");
             if (!peer.Join(3000) || failure != null || extraRequest)
                 throw new Exception("Data was sent after the device rejected BEGIN: " + failure);
         }
@@ -1247,7 +1285,7 @@ internal static class LocalUpgradeUiTests
             Find<Button>(form, "StartUpgradeButton").PerformClick();
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("设备报告本次任务失败"); },
                 "A device-reported failure must stop automatic waiting.");
-            AssertCompletedStages(form, 4);
+            AssertCompletedStages(form, 4, 100);
             AssertStartLabel(form, false);
             if (!peer.Join(3000)) throw new Exception("The failure simulator did not finish.");
             if (!confirmed || extraQuery || failure != null || log.Text.Substring(before).Contains("版本核对通过"))
@@ -1746,9 +1784,10 @@ internal static class LocalUpgradeUiTests
             WaitFor(delegate
             {
                 string state = Find<Label>(form, "UpgradeStatus").Text;
-                return state.Contains("任务状态未知") && state.Contains("版本核对通过") &&
+                return state.Contains("任务状态未知") && state.Contains("当前版本与目标一致") &&
                     state.Contains("本次任务结果未确认") && Find<Button>(form, "StartUpgradeButton").Enabled;
             }, "An unknown task with matching versions must end observation without claiming task success.");
+            AssertCompletedStages(form, 4, 100);
             Button continueButton = Find<Button>(form, "ContinueUpgradeButton");
             if (!continueButton.Visible || !continueButton.Enabled)
                 throw new Exception("An unconfirmed task must remain available for manual re-query.");
@@ -1817,23 +1856,23 @@ internal static class LocalUpgradeUiTests
             StartTestUpgrade(form, first, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("等待超时"); },
                 "The first task did not time out while waiting.");
-            AssertCompletedStages(form, 4);
+            AssertCompletedStages(form, 4, 100);
             AssertStartLabel(form, false);
             if (!Find<Button>(form, "ContinueUpgradeButton").Enabled)
                 throw new Exception("The first task must be resumable after timeout.");
             StartTestUpgrade(form, second, port);
             WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("拔枪"); },
                 "The new task's BEGIN rejection was not reported.");
-            AssertCompletedStages(form, 1);
+            AssertCompletedStages(form, 2);
             Button resume = Find<Button>(form, "ContinueUpgradeButton");
             if (!resume.Visible || !resume.Enabled || !Find<Label>(form, "UpgradeLastTask").Text.Contains("prior-task-A.bin"))
                 throw new Exception("A rejected new task must preserve the prior task's continue entry.");
             resume.PerformClick();
-            AssertCompletedStages(form, 4);
+            AssertCompletedStages(form, 4, 100);
             AssertStartLabel(form, true);
-            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("任务已结束"); },
+            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains("版本核对通过"); },
                 "The prior task could not be observed after rejecting the new task.");
-            AssertCompletedStages(form, 6);
+            AssertCompletedStages(form, 6, 100);
             AssertStartLabel(form, false);
             if (!peer.Join(3000) || !resumedPrior || failure != null)
                 throw new Exception("The prior task was not resumed: " + failure);
@@ -1945,7 +1984,9 @@ internal static class LocalUpgradeUiTests
                 if (!status.Text.Contains("任务已结束") || !status.Text.Contains(expectedVersionResult) ||
                     status.Text.Contains("执行安装") || status.Text.Contains("版本核对通过") || !resume.Enabled)
                     throw new Exception("Timeout must preserve the observed ended state and unresolved version check.");
-                AssertCompletedStages(form, 5);
+                if (disconnect && !status.Text.Contains("设备应答不完整或连接已关闭"))
+                    throw new Exception("The timeout status must preserve the reason the version or task request failed.");
+                AssertCompletedStages(form, 5, 100);
                 AssertStartLabel(form, false);
             }
             if (!disconnect && !Find<TextBox>(form, "UpgradePackageInfo").Text.Contains("X000B01D15"))
