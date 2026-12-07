@@ -631,7 +631,7 @@ internal static class ReleaseUiTests
             Rect sharedBounds;
             if (!GetWindowRect(root, out sharedBounds)) throw new Exception("Could not read the packaging window bounds.");
             Click(Button(root, "设备升级", 0).Handle);
-            WaitUntil(delegate { return IsWindowVisible(Button(root, "开始升级", 0).Handle); }, "Upgrade page did not appear.");
+            WaitUntil(delegate { return ContainsText(root, "准备本地升级"); }, "Upgrade page did not appear.");
             CheckWindowBounds(root, sharedBounds);
             Click(Button(root, "! 操作说明", 0).Handle);
             DismissError(id, "操作说明", "设备升级");
