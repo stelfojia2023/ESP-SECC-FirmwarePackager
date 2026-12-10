@@ -1150,12 +1150,9 @@ namespace SeccFirmwarePackager
                         PostToUi(delegate
                         {
                             CompleteStage(UpgradeStage.Connection);
-                            SetLocalStatus("TCP 已连接，正在查询设备状态和升级前版本。", false);
+                            SetLocalStatus("TCP 已连接，正在查询升级前版本。", false);
                             ReportResult("TCP 已连接：" + endpoint, false);
                         });
-                        byte deviceStatus = connection.QueryStatus(queryTimeout);
-                        if (deviceStatus == 1) throw new InvalidDataException("设备已插枪，请先拔枪。");
-                        if (deviceStatus == 2) throw new InvalidDataException("设备状态未知，不能发送升级包。");
                         List<LupVersion> before = ReadVersions(connection, snapshot.Report, queryTimeout);
                         bool approved = false;
                         if (IsDisposed || !IsHandleCreated) return;

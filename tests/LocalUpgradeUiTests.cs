@@ -363,65 +363,6 @@ internal static class LocalUpgradeUiTests
         }
     }
 
-    private static void CheckRejectedDeviceState(MainForm form, string package, byte state)
-    {
-        TcpListener server = new TcpListener(IPAddress.Loopback, 0);
-        server.Start();
-        int port = ((IPEndPoint)server.LocalEndpoint).Port;
-        string failure = null;
-        bool gotStatus = false, gotBegin = false;
-        Thread peer = new Thread(delegate()
-        {
-            try
-            {
-                using (TcpClient client = server.AcceptTcpClient())
-                using (NetworkStream stream = client.GetStream())
-                {
-                    stream.ReadTimeout = 5000;
-                    byte[] request = new byte[16];
-                    int n = 0;
-                    while (n < request.Length)
-                    {
-                        int read = stream.Read(request, n, request.Length - n);
-                        if (read == 0) throw new Exception("Status request was truncated.");
-                        n += read;
-                    }
-                    if (request[0] != 0x4c || request[1] != 0x55 || request[2] != 0x50 ||
-                        request[3] != 0x31 || request[4] != 1 || request[5] != 1 ||
-                        request[6] != 0 || request[7] != 0 || request[12] != 0 ||
-                        request[13] != 0 || request[14] != 0 || request[15] != 0)
-                        throw new Exception("The status request did not match LUP1.");
-                    gotStatus = true;
-                    byte[] reply = new byte[] { 0x4c, 0x55, 0x50, 0x31, 1, 0x81, 0, 0,
-                        request[8], request[9], request[10], request[11], 0, 0, 0, 3, 0, 0, state };
-                    stream.Write(reply, 0, reply.Length);
-                    stream.ReadTimeout = 1000;
-                    try { gotBegin = stream.ReadByte() >= 0; }
-                    catch (IOException) { }
-                }
-            }
-            catch (Exception e) { failure = e.Message; }
-        });
-        peer.IsBackground = true;
-        peer.Start();
-        Thread confirm = InitialConfirmation(null);
-        try
-        {
-            Drop(Find<TextBox>(form, "UpgradePackagePath"), package);
-            Find<TextBox>(form, "LocalDeviceIp").Text = "127.0.0.1";
-            Find<TextBox>(form, "LocalDevicePort").Text = port.ToString();
-            confirm.Start();
-            Find<Button>(form, "StartUpgradeButton").PerformClick();
-            string expected = state == 1 ? "拔枪" : "状态未知";
-            WaitFor(delegate { return Find<Label>(form, "UpgradeStatus").Text.Contains(expected); },
-                "A plugged or unknown device state must stop the transfer.");
-            if (!peer.Join(3000)) throw new Exception("The local simulator did not finish.");
-            if (!gotStatus || gotBegin || failure != null)
-                throw new Exception("Plugged device was not safely rejected: " + failure);
-        }
-        finally { server.Stop(); }
-    }
-
     private sealed class Request
     {
         public byte Command;
@@ -592,9 +533,6 @@ internal static class LocalUpgradeUiTests
                 {
                     client.NoDelay = true;
                     stream.ReadTimeout = 10000;
-                    Request status = ReadRequest(stream, 1);
-                    if (status.Payload.Length != 0) throw new Exception("Status request must have no payload.");
-                    Reply(stream, status, new byte[] { 0 });
                     Request versions = ReadRequest(stream, 6);
                     if (versions.Payload.Length != 3 || versions.Payload[0] != 2 ||
                         versions.Payload[1] != 3 || versions.Payload[2] != 5)
@@ -816,7 +754,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
                     Request begin = ReadRequest(stream, 2);
                     if (ReadNetworkInt(begin.Payload, 0) != expected.Length) throw new Exception("Wrong begin length.");
@@ -1023,7 +960,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
                     Request begin = ReadRequest(stream, 2);
                     if (!rejectBegin.Wait(10000)) throw new Exception("The UI did not reach the pending BEGIN.");
@@ -1074,7 +1010,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), MatchingVersions());
                     stream.ReadTimeout = 3000;
                     try
@@ -1169,7 +1104,6 @@ internal static class LocalUpgradeUiTests
 
     private static void ReceiveBundle(NetworkStream stream, byte[] expected, byte[] task, byte[] endReply, byte[] before)
     {
-        Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
         Reply(stream, ReadRequest(stream, 6), before);
         Request begin = ReadRequest(stream, 2);
         if (ReadNetworkInt(begin.Payload, 0) != expected.Length) throw new Exception("Wrong begin length.");
@@ -1442,7 +1376,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
                     ReadRequest(stream, 2); // No task ID is returned to the client.
                 }
@@ -1483,7 +1416,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
                     Reply(stream, ReadRequest(stream, 2), task);
                     Request data = ReadRequest(stream, 3);
@@ -1530,7 +1462,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
                     Reply(stream, ReadRequest(stream, 2), task);
                     int offset = 0;
@@ -1620,7 +1551,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 5000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), new byte[] { 2, 3, 1, 0, 5, 1, 0 });
                     Reply(stream, ReadRequest(stream, 2), task);
                     ReadRequest(stream, 3);
@@ -1952,7 +1882,6 @@ internal static class LocalUpgradeUiTests
                 using (NetworkStream stream = client.GetStream())
                 {
                     stream.ReadTimeout = 10000;
-                    Reply(stream, ReadRequest(stream, 1), new byte[] { 0 });
                     Reply(stream, ReadRequest(stream, 6), MatchingVersions());
                     ReplyError(stream, ReadRequest(stream, 2), 4);
                 }
@@ -2666,9 +2595,7 @@ internal static class LocalUpgradeUiTests
                     Console.WriteLine("PASS background validation and stale-result protection");
                     return 0;
                 }
-                CheckRejectedDeviceState(form, Path.GetFullPath(args[0]), 1);
-                CheckRejectedDeviceState(form, Path.GetFullPath(args[0]), 2);
-                Console.WriteLine("PASS local UI: valid/invalid selection and plugged/unknown admission");
+                Console.WriteLine("PASS local UI: valid/invalid selection");
                 CheckCompleteTransfer(form, Path.GetFullPath(args[0]), work);
                 CheckLongVersionLayout(form, work);
                 CheckCancelVersionConfirmation(form, Path.GetFullPath(args[0]), work);
